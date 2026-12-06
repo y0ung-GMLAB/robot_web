@@ -189,6 +189,41 @@ export function memoryCell(memory) {
   return { tone: 'ok', text: `남은 ${freeText}${swap ? ` · 스왑 ${swap} MB` : ''}` };
 }
 
+/** 지진 감시 · 서버 상태(`earthquake`) 그대로 · humble 만(임시) · 수정 목록 H1
+ *  holding = 긴급 정지 대기 · resuming = 재개 준비 · needs_check = 사람 확인 · 감시 중 목록 못 읽음 = 경고 */
+export function earthquakeNotice(eq) {
+  if (!eq || typeof eq !== 'object') return null;
+  const release = { kind: 'earthquake-release', label: '지진 정지 해제' };
+  const events = String(eq.events_text || '').trim();
+  if (eq.phase === 'holding') {
+    return {
+      tone: 'bad',
+      title: eq.test ? '지진 시험 정지 중' : '지진 감지 · 긴급 정지 중',
+      detail: [events, `${eq.until_text || '-'} 이후 추가 지진과 모터 알람이 없으면 자동 재개합니다(프로그램 재시작 → 서보 ON → 초기 위치 이동 후 재생).`].filter(Boolean).join(' · '),
+      action: release,
+    };
+  }
+  if (eq.phase === 'resuming') {
+    return { tone: 'warn', title: '지진 정지 해제 · 재개 준비 중', detail: String(eq.message || '') };
+  }
+  if (eq.phase === 'needs_check') {
+    return {
+      tone: 'bad',
+      title: '지진 정지 · 자동 재개 불가',
+      detail: [String(eq.note || ''), events, '구조물과 모터 상태를 확인한 뒤 「지진 정지 해제」를 누르세요.'].filter(Boolean).join(' · '),
+      action: release,
+    };
+  }
+  if (eq.config?.enabled && eq.stale) {
+    return {
+      tone: 'warn',
+      title: '지진 정보 확인 불가',
+      detail: `USGS 지진 목록을 5분 이상 읽지 못했습니다${eq.last_error ? `(${eq.last_error})` : ''}. 현재 PC의 인터넷 연결을 확인하세요.`,
+    };
+  }
+  return null;
+}
+
 export function collectIssues(snap, sched, { connected = true } = {}) {
   const issues = [];
   const bad = (title, detail = '', action = null) => issues.push({ tone: 'bad', title, detail, action });
@@ -199,7 +234,11 @@ export function collectIssues(snap, sched, { connected = true } = {}) {
   }
   if (!snap) return issues;
   const safety = snap.safety_status || {};
-  if (safety.emergency_latched) {
+  // 지진 정지는 지진 줄 하나로 · 「프로그램 재시작」 은 대기 중이면 다시 잠기므로 띄우지 않는다 · H1
+  const quake = earthquakeNotice(snap.earthquake);
+  if (quake) issues.push(quake);
+  const quakeStop = ['holding', 'resuming', 'needs_check'].includes(snap.earthquake?.phase);
+  if (safety.emergency_latched && !quakeStop) {
     bad('긴급 정지 상태입니다', '모든 모터 명령을 차단했습니다. 프로그램 재시작 시 해제합니다.',
       { kind: 'restart-program', label: '프로그램 재시작' });
   }

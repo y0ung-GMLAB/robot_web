@@ -36,6 +36,7 @@ from . import after_response, motion_file_analysis, motion_joint_values, motor_c
 from .execution_context_service import ExecutionContextService
 from .manual_motor_commands import ManualMotorCommandService
 from .schedule_end import WAKING_MESSAGE, ScheduleEndService
+from .earthquake_guard import EarthquakeGuard
 from .supervisor_watchdog import SupervisorWatchdog
 from .startup_ready import StartupReadiness
 from .auto_backup import AutoBackupService
@@ -65,6 +66,7 @@ from .routes import (
     register_motor_routes,
     register_motion_run_routes,
     register_safety_routes,
+    register_earthquake_routes,
     register_system_routes,
     register_schedule_routes,
     register_motion_trace_routes,
@@ -535,6 +537,23 @@ class MotionWebBridge(Node):
             emergency_latched=lambda: bool((self._safety_status or {}).get('emergency_latched')),
         )
         self._resume_schedule_end()
+        # 지진 감시 · USGS 목록 → 긴급 정지 → 대기 뒤 재개 · humble 만(임시) · 수정 목록 H1
+        self.earthquake_guard = EarthquakeGuard(
+            workspace_root=self.workspace_root,
+            emergency_stop=self._earthquake_emergency_stop,
+            safety_status=lambda: dict(getattr(self, '_safety_status', None) or {}),
+            motors=lambda: list((self.motion_state() or {}).get('motors') or []),
+            ac_servo_on=lambda axis: self._manual.ac_servo_control('servo_on', axis, 'selected'),
+            dynamixel_torque_on=lambda axes: self._manual.dynamixel_torque_control('torque_on', axes),
+            restart_program=lambda: self._motor_config.restart_managed_program({'stop_first': True}),
+            run_mode=lambda: run_mode_gate.current_run_mode(self),
+            window_open=self._schedule_own_window_open,
+            record_event=lambda event_type, content, details: self._motor_event_log.append(
+                category='system', event_type=event_type, target='지진 감시',
+                content=content, details=details,
+            ),
+        )
+        self.earthquake_guard.start()
         self._manual_stream_request_publisher = self.create_publisher(
             String, self.manual_stream_request_topic, 10
         )
@@ -943,6 +962,14 @@ class MotionWebBridge(Node):
             'reconcile_interval_sec': payload.get('reconcile_interval_sec'),
         }
 
+    def _earthquake_emergency_stop(self) -> None:
+        """지진 정지 · 화면 「긴급 정지」 와 같은 두 단계 · 서보 끔 잠김 먼저 → 재생 정지 · 그룹 정지 신호는 없음 · H1"""
+        self.publish_safety_stop(True)
+        try:
+            self.motion_run_stop()
+        except Exception as exc:  # noqa: BLE001 · 잠김이 이미 모든 명령을 막는다
+            self.get_logger().warn(f'지진 정지 · 재생 정지 요청 실패: {exc}')
+
     def _resume_schedule_end(self) -> None:
         """브리지가 다시 켜졌다 · 같은 구간 끝의 주차 다시 시도 · 포기 알림을 잇는다(횟수는 파일) · 수정 목록 131"""
         try:
@@ -1121,6 +1148,8 @@ class MotionWebBridge(Node):
             'supervisor_watchdog': watchdog.snapshot() if watchdog is not None else {},
             # 프로그램 「준비 끝」 · 오래 안 끝나면 `overdue` → 확인할 일 · 수정 목록 202
             'startup': startup.status() if startup is not None else {},
+            # 지진 감시 · 대기 중이면 확인할 일 · humble 만(임시) · 수정 목록 H1
+            'earthquake': self.earthquake_guard.status() if getattr(self, 'earthquake_guard', None) else {},
             'bridge_instance_id': str(getattr(self, '_bridge_instance_id', '')),
             'bridge_started_at': getattr(self, '_bridge_started_at', None),
             'project_generation': self.current_project_generation(),
@@ -3115,6 +3144,7 @@ def create_app(bridge: MotionWebBridge) -> FastAPI:
     register_motor_routes(app, bridge, project_call)
     register_motion_run_routes(app, bridge, _safety_first_stop)
     register_safety_routes(app, bridge)
+    register_earthquake_routes(app, bridge)
     register_schedule_routes(app, bridge, project_call)
     register_motion_trace_routes(app, bridge, project_call)
     register_stream_routes(app, bridge)

@@ -29,6 +29,9 @@ ROUTE = re.compile(r"@app\.(get|post|put|patch|delete|websocket)\('([^']+)'")
 
 #: 화면이 안 불러도 되는 길 · 부르는 쪽이 따로 있다
 ALLOWED = {
+    # 지진 감시 설정 · 현장 시험 · 현장에서 명령(curl)으로 부른다 · 화면 없음 · humble 만(임시) · H1
+    '/api/safety/earthquake/config',
+    '/api/safety/earthquake/test',
     # 연동 노드가 되돌아 부르는 길 · 브라우저가 아니다
     '/api/coordination/local-status',
     '/api/coordination/local-control',

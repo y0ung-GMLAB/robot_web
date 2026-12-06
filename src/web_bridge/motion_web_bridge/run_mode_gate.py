@@ -62,6 +62,12 @@ def motion_command_block_reason(bridge: Any) -> str:
         # 파일 읽기(OSError)만이 아니다 · 프로젝트 저장소가 아직 없는 기동
         # 초기에도 여기로 온다 · 정지 계열은 이 문을 지나지 않는다
         return _unreadable(bridge, exc, '명령')
+    # 지진 정지 대기 · 재개 준비 중 · 잠김이 풀린 틈(재부팅 · 재시작 직후)에도 시작하지 않는다 · humble 만(임시) · H1
+    guard = getattr(bridge, 'earthquake_guard', None)
+    if guard is not None:
+        earthquake = guard.block_reason()
+        if earthquake:
+            return earthquake
     return ''
 
 

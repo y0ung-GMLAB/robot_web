@@ -60,6 +60,18 @@ export async function updateAll() {
   return attempt(() => api('POST', '/api/system/update-all', { timeoutMs: 60000 }), (r) => r?.message || '업데이트를 시작했습니다');
 }
 
+/** 지진 정지 해제 · 사람이 확인한 뒤 · 서버가 프로그램 재시작 → 정지 전 서보 ON → 스케줄 재생 · humble 만(임시) · H1 */
+export async function earthquakeRelease() {
+  const ok = await confirmBox({
+    title: '지진 정지를 해제할까요?',
+    body: '구조물과 모터 상태를 확인한 뒤 해제하세요.\n해제하면 프로그램을 재시작하고, 정지 전에 켜져 있던 서보를 ON 합니다.\n스케줄 모드이면 초기 위치로 이동한 뒤 재생합니다.',
+    confirmLabel: '해제', tone: 'warning',
+  });
+  if (!ok) return null;
+  return attempt(() => api('POST', '/api/safety/earthquake/release', { body: { confirmed: true }, timeoutMs: 10000 }),
+    (r) => r?.message || '지진 정지를 해제합니다');
+}
+
 export async function faultReset() {
   // 알람이 없는 축은 서버가 건드리지 않는다(서보 그대로) · 수정 목록 112 가
   return attempt(() => api('POST', '/api/motion-test/ac-servo/control', { body: { action: 'fault_reset', scope: 'all' } }),
