@@ -103,6 +103,17 @@ GAIN_OBJECTS: Tuple[Tuple[str, int, str], ...] = (
     # 지령 필터 · 0.1 ms 단위 그대로 · 화면 「드라이브 게인」 칸 되읽기 · 2026-10-16
     ('command_smoothing', 0x3222, 'int16'),
     ('command_fir', 0x3223, 'int16'),
+    # 파나텀 자동조정 화면 값 · 화면 「게인」 칸에 읽기 전용 · 2026-12-06 humble · 형식 int16 실물 미검증 ·
+    # 맨 뒤에 둔다(하나가 안 되면 그 뒤는 안 읽으므로 앞의 여섯은 늘 읽힌다)
+    ('unbalanced_load', 0x3607, 'int16'),       # Pr6.07 토크 지령 가산값(편하중 보상) · %
+    ('friction_positive', 0x3608, 'int16'),     # Pr6.08 정방향 토크 보상값 · %
+    ('friction_negative', 0x3609, 'int16'),     # Pr6.09 부방향 토크 보상값 · %
+    ('viscous_friction', 0x3650, 'int16'),      # Pr6.50 점성 마찰 보상 게인 · 0.1 %/(10000 r/min)
+    ('position_gain_1', 0x3100, 'int16'),       # Pr1.00 · 0.1 /s
+    ('velocity_gain_1', 0x3101, 'int16'),       # Pr1.01 · 0.1 Hz
+    ('velocity_integral_1', 0x3102, 'int16'),   # Pr1.02 · 0.1 ms
+    ('velocity_filter_1', 0x3103, 'int16'),     # Pr1.03
+    ('torque_filter_1', 0x3104, 'int16'),       # Pr1.04 · 0.01 ms
 )
 #: 게인만 다시 읽는 간격 · 읽기 실패가 있으면 짧게
 GAIN_REFRESH_SEC = 60.0   # 화면에서 쓴 게인이 1 분 안에 표에 보이게 · 108 (다)

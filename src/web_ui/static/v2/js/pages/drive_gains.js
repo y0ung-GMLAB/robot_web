@@ -33,6 +33,28 @@ export const GAIN_FIELDS = [
     meanings: { 0: '추정 안 함 (관성비 고정)', 1: '분 단위로 천천히 (팩토리값)', 2: '초 단위', 3: '최대한 빠르게 (부하가 급변하는 축)' } },
 ];
 
+/** 읽기 전용 · 자동조정이 정하는 값(파나텀 자동조정 화면 항목) · 바꾸기는 「파라미터 (고급)」 · 2026-12-06 humble
+ *  값은 드라이브 단위 정수 그대로 · scale 이 있으면 옆에 바꾼 값 */
+export const AUTO_FIELDS = [
+  { key: 'inertia_ratio', label: '관성비', number: 'Pr0.04', unit: '%' },
+  { key: 'unbalanced_load', label: '편하중 보상', number: 'Pr6.07', unit: '%', note: '토크 지령 가산값 (중력 등 한쪽으로 걸리는 부하 보상)' },
+  { key: 'friction_positive', label: '정방향 마찰 보상', number: 'Pr6.08', unit: '%', note: '정방향 토크 보상값' },
+  { key: 'friction_negative', label: '부방향 마찰 보상', number: 'Pr6.09', unit: '%', note: '부방향 토크 보상값' },
+  { key: 'viscous_friction', label: '점성 마찰 보상', number: 'Pr6.50', note: '점성 마찰 보상 게인\n단위 0.1 %/(10000 r/min)' },
+  { key: 'position_gain_1', label: '위치 루프 게인 1', number: 'Pr1.00', scale: 0.1, digits: 1, unit: '/s' },
+  { key: 'velocity_gain_1', label: '속도 루프 게인 1', number: 'Pr1.01', scale: 0.1, digits: 1, unit: 'Hz' },
+  { key: 'velocity_integral_1', label: '속도 루프 적분 시정수 1', number: 'Pr1.02', scale: 0.1, digits: 1, unit: 'ms' },
+  { key: 'velocity_filter_1', label: '속도 검출 필터 1', number: 'Pr1.03' },
+  { key: 'torque_filter_1', label: '토크 필터 시정수 1', number: 'Pr1.04', scale: 0.01, digits: 2, unit: 'ms' },
+];
+
+/** 「480 (48.0 /s)」 · 「-12 %」 · 「0」 · 없으면 「-」 */
+export function autoValueText(field, value) {
+  if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) return '-';
+  if (field.scale) return `${value} (${(Number(value) * field.scale).toFixed(field.digits ?? 1)} ${field.unit})`;
+  return field.unit ? `${value} ${field.unit}` : String(value);
+}
+
 const ui = { unlockedAxis: null, draft: {}, busy: false };
 
 /** 0.1 ms 칸 → 「9.2 ms」 · 다른 칸 · 숫자가 아니면 '' */
@@ -174,6 +196,11 @@ export function gainField(row, changed, reload) {
       : null;
     return h('label', { class: 'field' }, h('span', { class: 'field-label', text: `${field.label} ` }, h('span', { class: 'muted small mono', text: field.number })), control, unit);
   });
+  // 자동조정이 정하는 값 · 늘 같은 칸(못 읽었으면 「-」) · 잠금 해제와 상관없이 읽기 전용
+  const autoCells = AUTO_FIELDS.map((field) => h('div', { class: 'field' },
+    h('span', { class: 'field-label', text: `${field.label} ` }, h('span', { class: 'muted small mono', text: field.number })),
+    h('span', { class: 'mono hint', text: autoValueText(field, gains?.[field.key]),
+      title: [`${field.number} ${field.label}`, field.note, '자동조정 사용 시 드라이브가 설정 · 변경은 「파라미터 (고급)」'].filter(Boolean).join('\n') })));
   return h('div', { class: 'field' },
     h('div', { class: 'group-title' }, '게인', tip([
       '자동조정 사용 시 관성비와 위치·속도 게인은 드라이브가 자동 설정, 강성만 수동 조정',
@@ -182,9 +209,12 @@ export function gainField(row, changed, reload) {
       '지령 필터는 모든 모터를 같은 값으로 설정하고, FIR은 정지 상태에서만 변경 가능',
       '드라이브 쓰기 즉시 적용, 전원 차단 시 원래 값으로 복귀',
       '값 유지: 「드라이브 저장(EEPROM)」',
+      '관성비 · 편하중 · 마찰 보상 · 게인 1: 읽기 전용, 변경은 「파라미터 (고급)」 (자동조정 사용 중이면 드라이브가 다시 설정)',
     ], '게인 설명')),
-    h('span', { class: 'muted small', text: `드라이브에 저장된 값${gains?.inertia_ratio !== undefined && gains?.inertia_ratio !== null ? ` · 관성비 ${gains.inertia_ratio} % (자동조정 값)` : ''}` }),
+    h('span', { class: 'muted small', text: '드라이브에 저장된 값' }),
     h('div', { class: 'row form-row' }, cells),
+    h('span', { class: 'muted small', text: '자동조정이 정하는 값 (읽기 전용)' }),
+    h('div', { class: 'row form-row' }, autoCells),
     h('div', { class: 'row' },
       unlocked
         ? [h('button', { class: 'btn btn-mini btn-primary', type: 'button', disabled: ui.busy, onclick: () => write(row, changed, reload) }, ui.busy ? '쓰는 중' : '드라이브에 쓰기'),

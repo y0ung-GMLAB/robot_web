@@ -1244,7 +1244,11 @@ def _preview_gains(axis):
     if axis not in PREVIEW_GAINS:
         PREVIEW_GAINS[axis] = {'auto_tuning': 0 if axis == 2 else 1, 'stiffness': 12 if axis == 2 else 13,
                                'inertia_ratio': [137, 143, 137, 250, 250][axis % 5], 'estimation_speed': 1,
-                               'command_smoothing': 92, 'command_fir': 10, 'error': ''}   # 지령 필터 · 팩토리값 · 2026-10-16
+                               'command_smoothing': 92, 'command_fir': 10, 'error': '',   # 지령 필터 · 팩토리값 · 2026-10-16
+                               # 파나텀 자동조정 화면 값 · 2026-12-06 humble
+                               'unbalanced_load': -12 if axis == 0 else 0, 'friction_positive': 3, 'friction_negative': -3,
+                               'viscous_friction': 0, 'position_gain_1': 480, 'velocity_gain_1': 270,
+                               'velocity_integral_1': 210, 'velocity_filter_1': 0, 'torque_filter_1': 84}
     return dict(PREVIEW_GAINS[axis])
 
 

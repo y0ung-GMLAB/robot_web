@@ -102,6 +102,11 @@ export function gainText(gains) {
     `추정 속도(Pr6.31) ${gains.estimation_speed ?? '?'}`,
     `지령 스무딩(Pr2.22) ${filterText(gains.command_smoothing)}`,
     `지령 FIR(Pr2.23) ${filterText(gains.command_fir)}`,
+    // 파나텀 자동조정 화면 값 · 2026-12-06 humble
+    `편하중 보상(Pr6.07) ${gains.unbalanced_load ?? '?'} %`,
+    `마찰 보상 정 · 부(Pr6.08 · 6.09) ${gains.friction_positive ?? '?'} · ${gains.friction_negative ?? '?'} %`,
+    `점성 마찰 보상(Pr6.50) ${gains.viscous_friction ?? '?'}`,
+    `게인 1(Pr1.00 ~ 1.04) ${['position_gain_1', 'velocity_gain_1', 'velocity_integral_1', 'velocity_filter_1', 'torque_filter_1'].map((key) => gains[key] ?? '?').join(' · ')}`,
     '드라이브에 저장된 값 (모터 프로그램이 변경하지 않음)',
     gains.error ? `일부 항목 읽기 실패: ${gains.error}` : '',
   ].filter(Boolean).join('\n');

@@ -301,6 +301,25 @@ def test_gains_are_read_with_the_absolute_values():
     assert any('0x3222' in call for call in runner.calls) and any('0x3223' in call for call in runner.calls)
 
 
+def test_panaterm_auto_tuning_values_are_read_last_and_a_failure_keeps_the_first_six():
+    """2026-12-06 humble · 편하중 · 마찰 · 게인 1 · 맨 뒤라 읽기 실패(형식 등)여도 기존 여섯은 그대로"""
+    runner = FakeEthercat(modes={}, codes={})
+    check, _ = _check(runner, clock=Clock())
+    _see(check, _masters(0))
+    gains = check.snapshot()['drives'][0]['gains']
+    assert set(gains) >= {'unbalanced_load', 'friction_positive', 'friction_negative', 'viscous_friction',
+                          'position_gain_1', 'velocity_gain_1', 'velocity_integral_1', 'velocity_filter_1', 'torque_filter_1'}
+    for index in ('0x3607', '0x3608', '0x3609', '0x3650', '0x3100', '0x3104'):
+        assert any(index in call and '-t int16' in call for call in runner.calls)
+    failing = FakeEthercat(modes={}, codes={0: 7}, fail={(0, '0x3607')})
+    check, _ = _check(failing, clock=Clock())
+    _see(check, _masters(0))
+    gains = check.snapshot()['drives'][0]['gains']
+    assert gains['inertia_ratio'] == 7 and gains['command_fir'] == 7
+    assert gains['unbalanced_load'] is None and gains['torque_filter_1'] is None and '0x3607' in gains['error']
+    assert check.snapshot()['state'] == ma.STATE_OK
+
+
 def test_a_gain_read_failure_does_not_block():
     runner = FakeEthercat(fail={(0, '0x3003')})
     check, _ = _check(runner, clock=Clock())

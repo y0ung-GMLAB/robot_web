@@ -172,6 +172,28 @@ test('지령 필터 · 강성 옆 · 0.1 ms 정수 그대로 · ms 로 같이 �
   assert.ok(fir.stoppedOnly && !smoothing.stoppedOnly);
 });
 
+test('게인 칸 · 자동조정이 정하는 값 읽기 전용 · 편하중 · 마찰 · 게인 1 (2026-12-06 humble)', async () => {
+  const { AUTO_FIELDS, autoValueText, GAIN_FIELDS } = await import('../static/v2/js/pages/drive_gains.js');
+  const { gainText } = await import('../static/v2/js/motors_model.js');
+  const keys = AUTO_FIELDS.map((f) => f.key);
+  for (const key of ['inertia_ratio', 'unbalanced_load', 'friction_positive', 'friction_negative', 'viscous_friction',
+    'position_gain_1', 'velocity_gain_1', 'velocity_integral_1', 'velocity_filter_1', 'torque_filter_1']) {
+    assert.ok(keys.includes(key), key);
+    assert.ok(!GAIN_FIELDS.some((f) => f.key === key), `${key} 는 쓰기 칸에 없음`);
+  }
+  const field = (key) => AUTO_FIELDS.find((f) => f.key === key);
+  assert.equal(autoValueText(field('unbalanced_load'), -12), '-12 %');
+  assert.equal(autoValueText(field('position_gain_1'), 480), '480 (48.0 /s)');
+  assert.equal(autoValueText(field('torque_filter_1'), 84), '84 (0.84 ms)');
+  assert.equal(autoValueText(field('velocity_filter_1'), 0), '0');
+  assert.equal(autoValueText(field('viscous_friction'), null), '-');
+  const hint = gainText({ auto_tuning: 1, stiffness: 13, inertia_ratio: 137, unbalanced_load: -12, friction_positive: 3,
+    friction_negative: -3, viscous_friction: 0, position_gain_1: 480, velocity_gain_1: 270, velocity_integral_1: 210,
+    velocity_filter_1: 0, torque_filter_1: 84, error: '' }).hint;
+  assert.match(hint, /편하중 보상\(Pr6\.07\) -12 %/);
+  assert.match(hint, /게인 1\(Pr1\.00 ~ 1\.04\) 480 · 270 · 210 · 0 · 84/);
+});
+
 test('지령 필터 · 표 마우스 글 · 축마다 다르면 알림 (2026-10-16)', async () => {
   const { gainText, gainWarnings } = await import('../static/v2/js/motors_model.js');
   const a = { auto_tuning: 1, stiffness: 13, inertia_ratio: 137, estimation_speed: 1, command_smoothing: 92, command_fir: 10, error: '' };
