@@ -54,6 +54,18 @@ def test_table_shows_drive_boot_and_factory_and_marks_differences():
     assert len(service.table(1)['rows']) == len(CATALOG)
 
 
+def test_gain_group_shows_auto_tuning_estimates_and_gain_1():
+    """파나텀 자동조정 화면처럼 · 관성비 · 편하중 · 마찰 · 게인 1 을 「게인」 묶음 한곳에 · 2026-12-06 humble"""
+    service, calls, _records, _values = _params({(0x3607, 0): -12, (0x3100, 0): 175})
+    rows = {row['number']: row for row in service.table(1)['rows']}
+    gain = [number for number in rows if rows[number]['group'] == '게인']
+    for number in ('Pr0.04', 'Pr6.07', 'Pr6.08', 'Pr6.09', 'Pr6.50', 'Pr1.00', 'Pr1.01', 'Pr1.02', 'Pr1.03', 'Pr1.04'):
+        assert number in gain
+    assert rows['Pr6.07']['drive'] == -12 and rows['Pr6.07']['differs_factory'] is True   # 편하중(음수) 그대로
+    assert rows['Pr1.00']['drive'] == 175 and rows['Pr1.00']['factory'] == 480
+    assert 'upload -m 0 -p 1 -t int16 0x3650 0' in calls
+
+
 def test_write_reads_back_and_warns_when_boot_will_overwrite():
     service, calls, records, values = _params({(0x3504, 0): 1}, boot={(0x3437, 0): 150})
     result = service.write({'axis': 1, 'object': 'Pr5.04', 'type': 'int16', 'value': '0', 'confirmed': True})
