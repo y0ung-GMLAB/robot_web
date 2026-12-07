@@ -36,7 +36,8 @@ from . import after_response, motion_file_analysis, motion_joint_values, motor_c
 from .execution_context_service import ExecutionContextService
 from .manual_motor_commands import ManualMotorCommandService
 from .schedule_end import WAKING_MESSAGE, ScheduleEndService
-from .earthquake_guard import EarthquakeGuard
+from .earthquake_guard import EarthquakeGuard, event_target
+from .store_control import StoreControl
 from .supervisor_watchdog import SupervisorWatchdog
 from .startup_ready import StartupReadiness
 from .auto_backup import AutoBackupService
@@ -67,6 +68,7 @@ from .routes import (
     register_motion_run_routes,
     register_safety_routes,
     register_earthquake_routes,
+    register_store_routes,
     register_system_routes,
     register_schedule_routes,
     register_motion_trace_routes,
@@ -537,7 +539,8 @@ class MotionWebBridge(Node):
             emergency_latched=lambda: bool((self._safety_status or {}).get('emergency_latched')),
         )
         self._resume_schedule_end()
-        # 지진 감시 · USGS 목록 → 긴급 정지 → 대기 뒤 재개 · humble 만(임시) · 수정 목록 H1
+        # 정지 유지 · 지진 감시(USGS 목록) · 매장 화면 STOP → 긴급 정지 → 사람 RESUME 만 재개 · humble 만(임시) ·
+        # 수정 목록 H1 · H3
         self.earthquake_guard = EarthquakeGuard(
             workspace_root=self.workspace_root,
             emergency_stop=self._earthquake_emergency_stop,
@@ -549,11 +552,24 @@ class MotionWebBridge(Node):
             run_mode=lambda: run_mode_gate.current_run_mode(self),
             window_open=self._schedule_own_window_open,
             record_event=lambda event_type, content, details: self._motor_event_log.append(
-                category='system', event_type=event_type, target='지진 감시',
+                category='system', event_type=event_type, target=event_target(event_type),
                 content=content, details=details,
             ),
         )
         self.earthquake_guard.start()
+        # 매장 화면 `/store` · STOP · RESUME · 전체 · PC 별 · humble 만(임시) · 수정 목록 H3
+        self.store_control = StoreControl(
+            workspace_root=self.workspace_root,
+            guard=self.earthquake_guard,
+            network_pcs=self._store_network_pcs,
+            safety_status=lambda: dict(getattr(self, '_safety_status', None) or {}),
+            motors=lambda: list((self.motion_state() or {}).get('motors') or []),
+            run_status=self._store_run_status,
+            run_mode=lambda: run_mode_gate.current_run_mode(self),
+            window_open=self._schedule_own_window_open,
+            next_cycle_unix=self._store_next_cycle_unix,
+            schedule_resume=lambda: self.coordination.request_control({'command': 'schedule_resume'}),
+        )
         self._manual_stream_request_publisher = self.create_publisher(
             String, self.manual_stream_request_topic, 10
         )
@@ -962,13 +978,36 @@ class MotionWebBridge(Node):
             'reconcile_interval_sec': payload.get('reconcile_interval_sec'),
         }
 
-    def _earthquake_emergency_stop(self) -> None:
-        """지진 정지 · 화면 「긴급 정지」 와 같은 두 단계 · 서보 끔 잠김 먼저 → 재생 정지 · 그룹 정지 신호는 없음 · H1"""
-        self.publish_safety_stop(True)
+    def _earthquake_emergency_stop(self, cause: str = '지진') -> None:
+        """지진 정지 · 화면 「긴급 정지」 와 같은 두 단계 · 서보 끔 잠김 먼저 → 재생 정지 · 그룹 정지 신호는 없음 · H1 ·
+        `cause` · 로그 「재생 정지 · 지진 M4.6 · 42.0 km」 · H2"""
+        self.publish_safety_stop(True, cause)
         try:
-            self.motion_run_stop()
+            self.motion_run_stop(cause)
         except Exception as exc:  # noqa: BLE001 · 잠김이 이미 모든 명령을 막는다
             self.get_logger().warn(f'지진 정지 · 재생 정지 요청 실패: {exc}')
+
+    def _store_network_pcs(self) -> list:
+        """같은 망 PC 표 · 연동 노드 상태에서 · 매장 화면 · H3"""
+        runtime = self.coordination.snapshot().get('runtime') or {}
+        rows = runtime.get('network_pcs') if isinstance(runtime, dict) else []
+        return list(rows) if isinstance(rows, list) else []
+
+    def _store_run_status(self) -> Dict[str, Any]:
+        """재생 상태 · 받아 둔 값(요청하지 않는다 · 화면이 2 초마다 묻는다) · 매장 화면 · H3"""
+        with self._motion_run_lock:
+            return dict(self._motion_run_status) if self._motion_run_status else {}
+
+    def _store_next_cycle_unix(self) -> float:
+        """시간표 재생 다음 회차 시각 · 신호 재생 · 모름 = 0 · 매장 화면 · H3"""
+        runtime = self.coordination.snapshot().get('runtime') or {}
+        timetable = runtime.get('timetable') if isinstance(runtime, dict) else {}
+        if not isinstance(timetable, dict) or timetable.get('mode') != 'clock':
+            return 0.0
+        try:
+            return float(timetable.get('next_start_unix') or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
 
     def _resume_schedule_end(self) -> None:
         """브리지가 다시 켜졌다 · 같은 구간 끝의 주차 다시 시도 · 포기 알림을 잇는다(횟수는 파일) · 수정 목록 131"""
@@ -1384,11 +1423,11 @@ class MotionWebBridge(Node):
         """Execute a validated loopback request through motion_run_manager."""
         return local_motion_control(self, payload)
 
-    def coordination_stop_now(self) -> Dict[str, Any]:
+    def coordination_stop_now(self, cause: str = '') -> Dict[str, Any]:
         """Publish the final-output safety command before stopping motion run."""
         errors = []
         try:
-            request_id = self.publish_safety_stop(False)
+            request_id = self.publish_safety_stop(False, cause) if cause else self.publish_safety_stop(False)
             safety_stop = {
                 'success': True,
                 'request_id': request_id,
@@ -1404,7 +1443,7 @@ class MotionWebBridge(Node):
             }
             errors.append(str(safety_stop['message']))
         try:
-            result = self.motion_run_stop()
+            result = self.motion_run_stop(cause) if cause else self.motion_run_stop()
         except Exception as exc:
             result = {
                 'success': False,
@@ -2871,8 +2910,10 @@ class MotionWebBridge(Node):
             'set_live_override', dict(payload or {}), timeout_sec=2.0,
         )
 
-    def motion_run_stop(self) -> Dict[str, Any]:
-        return self._request_motion_run('stop', {}, timeout_sec=2.0)
+    def motion_run_stop(self, cause: str = '') -> Dict[str, Any]:
+        """`cause` · 정지 이유 한 줄 · 재생 관리자가 상태에 싣고 로그 「재생 정지 · …」 가 쓴다 · H2"""
+        cause = stop_fence.cause_text(cause)
+        return self._request_motion_run('stop', {'cause': cause} if cause else {}, timeout_sec=2.0)
 
     def motion_run_stop_after_cycle(self, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """현재 회차 후 정지 · 스케줄 끝이면 그 뒤에 기준점 주차 → 서보 OFF · 수정 목록 36
@@ -2891,6 +2932,12 @@ class MotionWebBridge(Node):
         if payload.get('group_wide') is True:
             # 연동 노드가 보낸 그룹 전체 회차 후 정지 · 회차 맞춤은 장벽에서 풀기를 기다린다 · 수정 목록 154
             request['group_wide'] = True
+        # 정지 이유 · 로그 「재생 정지 · 운영 종료」 · H2
+        request['cause'] = stop_fence.cause_text(payload.get('cause')) or (
+            '운영 종료' if reason == 'schedule_end'
+            else '그룹 회차 후 정지' if payload.get('group_wide') is True
+            else '「이번 회차 후 정지」 버튼'
+        )
         result = self._request_motion_run('stop_after_cycle', request, timeout_sec=2.0)
         if reason == 'schedule_end' and end is not None:
             # 이미 멈춰 있어서 정지가 거절돼도 주차는 한다
@@ -2990,8 +3037,8 @@ class MotionWebBridge(Node):
         result.pop('_received_at', None)
         return result
 
-    def request_safety_stop(self, emergency: bool) -> Dict[str, Any]:
-        request_id = self.publish_safety_stop(emergency)
+    def request_safety_stop(self, emergency: bool, cause: str = '') -> Dict[str, Any]:
+        request_id = self.publish_safety_stop(emergency, cause)
         result = self._manual.wait_for_jog_result(request_id, timeout_sec=2.0)
         if result is None:
             return {
@@ -3008,24 +3055,38 @@ class MotionWebBridge(Node):
             **self.snapshot(),
         }
 
-    def publish_safety_stop(self, emergency: bool) -> str:
-        """Publish a priority safety command without waiting for acknowledgement."""
+    def publish_safety_stop(self, emergency: bool, cause: str = '') -> str:
+        """Publish a priority safety command without waiting for acknowledgement.
+
+        `cause` · 정지 이유 한 줄(「정지」 버튼 · 지진 · 프로그램 재시작) · 감독이 표지와 같이 safety 상태에 싣는다 ·
+        로그 「재생 정지 · …」 · H2
+        """
         request_id = self.new_project_request_id('safety-stop')
         payload = {
             'request_id': request_id,
             'project_generation': self.current_project_generation(),
             'command': 'safety_emergency_stop' if emergency else 'safety_motion_stop',
         }
+        cause = stop_fence.cause_text(cause)
+        if cause:
+            payload['cause'] = cause
         self._safety_request_publisher.publish(
             String(data=json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
         )
         return request_id
 
 
-def _safety_first_stop(bridge: MotionWebBridge, method, *args):
-    """Hold final motor output before waiting for an upper-level source to stop."""
-    safety_result = bridge.request_safety_stop(False)
-    source_result = method(*args)
+def _safety_first_stop(bridge: MotionWebBridge, method, *args, cause: str = ''):
+    """Hold final motor output before waiting for an upper-level source to stop.
+
+    `cause` · 정지 이유 한 줄 · 감독 정지와 재생 정지 둘 다에 같은 글 · 어느 쪽이 먼저 닿아도 같다 · H2
+    """
+    if cause:
+        safety_result = bridge.request_safety_stop(False, cause)
+        source_result = method(*args, cause=cause)
+    else:
+        safety_result = bridge.request_safety_stop(False)
+        source_result = method(*args)
     result = dict(source_result) if isinstance(source_result, dict) else {
         'success': False,
         'message': '정지 대상 노드의 응답 형식이 올바르지 않습니다',
@@ -3145,6 +3206,7 @@ def create_app(bridge: MotionWebBridge) -> FastAPI:
     register_motion_run_routes(app, bridge, _safety_first_stop)
     register_safety_routes(app, bridge)
     register_earthquake_routes(app, bridge)
+    register_store_routes(app, bridge)
     register_schedule_routes(app, bridge, project_call)
     register_motion_trace_routes(app, bridge, project_call)
     register_stream_routes(app, bridge)

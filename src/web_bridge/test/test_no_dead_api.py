@@ -32,6 +32,12 @@ ALLOWED = {
     # 지진 감시 설정 · 현장 시험 · 현장에서 명령(curl)으로 부른다 · 화면 없음 · humble 만(임시) · H1
     '/api/safety/earthquake/config',
     '/api/safety/earthquake/test',
+    # 매장 화면 비밀번호 설정 · 현장에서 명령(curl)으로 · humble 만(임시) · H3
+    '/api/store/password',
+    # 다른 PC 의 매장 화면 서버가 부르는 길 · 브라우저가 아니다 · H3
+    '/api/store/local/status',
+    '/api/store/local/stop',
+    '/api/store/local/resume',
     # 연동 노드가 되돌아 부르는 길 · 브라우저가 아니다
     '/api/coordination/local-status',
     '/api/coordination/local-control',
@@ -40,6 +46,8 @@ ALLOWED = {
     '/',
     '/v2',
     '/v2/',
+    '/store',
+    '/store/',
     '/static/{asset_path:path}',
     # 브라우저가 알아서 부르는 길 · 없으면 콘솔에 404 가 남아 진짜 오류가 묻힌다
     '/favicon.ico',
@@ -59,7 +67,8 @@ def _declared():
 
 def _frontend():
     # 이전 UI(static/js)는 2026-11-17 에 지웠다 · 부르는 쪽은 /v2 하나
-    paths = [*V2_JS_DIR.rglob('*.js')]
+    # 매장 화면(static/store) 도 부르는 쪽 · humble 만(임시) · H3
+    paths = [*V2_JS_DIR.rglob('*.js'), *(V2_JS_DIR.parents[1] / 'store').rglob('*.js')]
     return '\n'.join(path.read_text(encoding='utf-8') for path in paths)
 
 

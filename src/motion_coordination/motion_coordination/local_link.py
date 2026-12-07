@@ -330,16 +330,17 @@ class LocalLink:
         answer.pop('request_id', None)
         return answer
 
-    def safety_stop(self) -> str:
-        """감독에 안전 정지 · 답을 기다리지 않는다 · 웹 `publish_safety_stop` 과 같은 글 · 세대를 보지 않는 명령"""
+    def safety_stop(self, cause: str = '') -> str:
+        """감독에 안전 정지 · 답을 기다리지 않는다 · 웹 `publish_safety_stop` 과 같은 글 · 세대를 보지 않는 명령 ·
+        `cause` · 정지 이유 한 줄 · 감독이 표지와 같이 싣는다 · H2"""
         if not self.up or self._send_safety is None:
             raise LinkUnavailable(self.error or '로컬 연결 없음')
         request_id = f'{REQUEST_PREFIX}-safety-stop-{time.time_ns()}'
+        body = {'request_id': request_id, 'command': 'safety_motion_stop'}
+        if cause:
+            body['cause'] = str(cause)
         try:
-            self._send_safety(json.dumps({
-                'request_id': request_id,
-                'command': 'safety_motion_stop',
-            }, separators=(',', ':')))
+            self._send_safety(json.dumps(body, ensure_ascii=False, separators=(',', ':')))
         except Exception as exc:  # noqa: BLE001
             raise LinkUnavailable(f'안전 정지 전송 실패: {exc}') from exc
         return request_id

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101114">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Robot STOP / RESUME</title>
+  <link rel="stylesheet" href="/static/store/store.css">
+</head>
+<body data-auth="unknown">
+  <section id="lock" class="lock" hidden>
+    <form id="lock-form" class="lock-form">
+      <h1>Password</h1>
+      <input id="lock-input" type="password" autocomplete="current-password" aria-label="Password">
+      <div id="lock-error" class="lock-error">Wrong password</div>
+      <button id="lock-ok" type="submit">OK</button>
+    </form>
+  </section>
+
+  <nav id="tabs" class="tabs" role="tablist" aria-label="Robots"></nav>
+
+  <section id="status" class="status" data-tone="idle" aria-live="polite">
+    <div id="headline" class="headline">CONNECTING</div>
+  </section>
+
+  <main class="buttons">
+    <button id="stop" type="button" class="big stop">STOP</button>
+    <button id="resume" type="button" class="big resume">RESUME</button>
+  </main>
+
+  <div id="toast" class="toast" role="status" data-tone="ok"></div>
+
+  <dialog id="confirm" class="dialog">
+    <form method="dialog">
+      <h2 id="confirm-title">Resume all robots?</h2>
+      <p>Robots restart and move to the start position.<br>Make sure nobody is touching the robots.</p>
+      <div class="dialog-buttons">
+        <button value="no" type="submit" class="secondary">Cancel</button>
+        <button value="yes" type="submit" class="primary">RESUME</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/static/store/store.js"></script>
+</body>
+</html>

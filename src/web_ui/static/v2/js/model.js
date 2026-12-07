@@ -189,28 +189,39 @@ export function memoryCell(memory) {
   return { tone: 'ok', text: `남은 ${freeText}${swap ? ` · 스왑 ${swap} MB` : ''}` };
 }
 
-/** 지진 감시 · 서버 상태(`earthquake`) 그대로 · humble 만(임시) · 수정 목록 H1
- *  holding = 긴급 정지 대기 · resuming = 재개 준비 · needs_check = 사람 확인 · 감시 중 목록 못 읽음 = 경고 */
+/** 정지 유지 · 지진 · 매장 화면 STOP · 서버 상태(`earthquake`) 그대로 · humble 만(임시) · 수정 목록 H1 · H3
+ *  holding = 긴급 정지 유지(자동 재개 없음 · 사람 해제) · resuming = 재개 준비 · needs_check = 재개 실패 ·
+ *  감시 중 목록 못 읽음 = 경고 · `sources` 없는 옛 서버 = 지진 */
 export function earthquakeNotice(eq) {
   if (!eq || typeof eq !== 'object') return null;
-  const release = { kind: 'earthquake-release', label: '지진 정지 해제' };
+  const quake = Array.isArray(eq.sources) ? eq.sources.includes('earthquake') : true;
+  const release = { kind: 'earthquake-release', label: quake ? '지진 정지 해제' : '정지 해제' };
   const events = String(eq.events_text || '').trim();
-  if (eq.phase === 'holding') {
+  const resumeText = '해제 시 프로그램 재시작 → 서보 ON → 초기 위치 이동 후 재생합니다.';
+  if (eq.phase === 'holding' && quake) {
     return {
       tone: 'bad',
       title: eq.test ? '지진 시험 정지 중' : '지진 감지 · 긴급 정지 중',
-      detail: [events, `${eq.until_text || '-'} 이후 추가 지진과 모터 알람이 없으면 자동 재개합니다(프로그램 재시작 → 서보 ON → 초기 위치 이동 후 재생).`].filter(Boolean).join(' · '),
+      detail: [events, `자동 재개하지 않습니다. 구조물과 모터 상태를 확인한 뒤 「지진 정지 해제」 또는 매장 화면 RESUME을 누르세요. ${resumeText}`].filter(Boolean).join(' · '),
+      action: release,
+    };
+  }
+  if (eq.phase === 'holding') {
+    return {
+      tone: 'bad',
+      title: '매장 화면 STOP · 긴급 정지 중',
+      detail: `매장 화면 RESUME 또는 「정지 해제」 시 재개합니다. ${resumeText}`,
       action: release,
     };
   }
   if (eq.phase === 'resuming') {
-    return { tone: 'warn', title: '지진 정지 해제 · 재개 준비 중', detail: String(eq.message || '') };
+    return { tone: 'warn', title: '정지 해제 · 재개 준비 중', detail: String(eq.message || '') };
   }
   if (eq.phase === 'needs_check') {
     return {
       tone: 'bad',
-      title: '지진 정지 · 자동 재개 불가',
-      detail: [String(eq.note || ''), events, '구조물과 모터 상태를 확인한 뒤 「지진 정지 해제」를 누르세요.'].filter(Boolean).join(' · '),
+      title: '정지 해제 · 재개 실패',
+      detail: [String(eq.note || ''), events, '모터 상태를 확인한 뒤 다시 해제하세요.'].filter(Boolean).join(' · '),
       action: release,
     };
   }

@@ -105,6 +105,15 @@ def register_system_routes(app: FastAPI, bridge, project_call) -> None:
             raise HTTPException(status_code=404, detail='Not Found')
         return _asset_response(asset, request)
 
+    @app.get('/store')
+    @app.get('/store/')
+    async def store_page(request: Request = None):
+        """매장 화면 · STOP · RESUME 두 버튼 · 영어 · 파일은 static/store/ · humble 만(임시) · 수정 목록 H3"""
+        asset = ui_share / 'store' / 'index.html'
+        if not asset.is_file():
+            raise HTTPException(status_code=404, detail='Not Found')
+        return _asset_response(asset, request)
+
     @app.get('/favicon.ico')
     async def favicon():
         """탭 아이콘 · 없어도 되지만 **404 를 남기지 않는다** · §6-223

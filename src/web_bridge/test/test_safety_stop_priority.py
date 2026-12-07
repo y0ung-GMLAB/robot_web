@@ -43,17 +43,21 @@ class SafetyBridge:
 
     def __init__(self):
         self.calls = []
+        self.causes = []
 
-    def request_safety_stop(self, emergency):
+    def request_safety_stop(self, emergency, cause=''):
         self.calls.append(('safety', emergency))
+        self.causes.append(cause)
         return {'success': True, 'message': 'held'}
 
-    def publish_safety_stop(self, emergency):
+    def publish_safety_stop(self, emergency, cause=''):
         self.calls.append(('safety_publish', emergency))
+        self.causes.append(cause)
         return 'safety-request-1'
 
-    def motion_run_stop(self):
+    def motion_run_stop(self, cause=''):
         self.calls.append(('motion_run', 'stop'))
+        self.causes.append(cause)
         return {'success': True, 'message': 'run stopped'}
 
 
@@ -84,6 +88,28 @@ def test_safety_http_publishes_without_waiting_for_acknowledgement():
     assert result['success'] is True
     assert result['acknowledgement_pending'] is True
     assert bridge.calls == [('safety_publish', True)]
+    # 로그 「재생 정지 · 「긴급 정지」 버튼」 · H2
+    assert bridge.causes == ['「긴급 정지」 버튼']
+
+
+def test_the_motion_run_stop_route_carries_the_button_name_to_both_stops():
+    """화면 「즉시 정지」 · 감독 정지와 재생 정지에 같은 이유 · 몸통이 없으면 「정지 요청」 · H2"""
+    bridge = SafetyBridge()
+    endpoint = route_endpoint(create_app(bridge), '/api/motion-run/stop', 'POST')
+
+    class _Request:
+        def __init__(self, body):
+            self._body = body
+
+        async def json(self):
+            if self._body is None:
+                raise ValueError('empty body')
+            return self._body
+
+    asyncio.run(endpoint(_Request({'cause': '「즉시 정지」 버튼'})))
+    asyncio.run(endpoint(_Request(None)))
+
+    assert bridge.causes == ['「즉시 정지」 버튼', '「즉시 정지」 버튼', '정지 요청', '정지 요청']
 
 
 def test_bridge_publishes_safety_stop_on_dedicated_topic():

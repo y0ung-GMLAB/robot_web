@@ -819,7 +819,7 @@ def servo_alarm_supervisor():
     supervisor._last_motion_run_command_at = 0.0
     supervisor._command_arbiter = CommandArbiter()
     supervisor._publish_safety_status = lambda: None
-    supervisor._handle_safety_stop = lambda emergency: (True, 'stopped')
+    supervisor._handle_safety_stop = lambda emergency, cause='': (True, 'stopped')
     return supervisor
 
 
@@ -880,7 +880,7 @@ def test_grade1_axis_does_not_rejoin_an_active_playback_mid_motion():
 def test_grade2_clears_after_live_alarm_is_healthy_without_auto_resume():
     supervisor = servo_alarm_supervisor()
     stops = []
-    supervisor._handle_safety_stop = lambda emergency: (
+    supervisor._handle_safety_stop = lambda emergency, cause='': (
         stops.append(emergency) is None,
         'stopped',
     )

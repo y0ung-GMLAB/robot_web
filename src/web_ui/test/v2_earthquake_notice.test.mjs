@@ -1,4 +1,4 @@
-/** 지진 감시 · 확인할 일 · humble 만(임시) · 수정 목록 H1 (사용자 2026-12-07) */
+/** 정지 유지(지진 · 매장 화면 STOP) · 확인할 일 · humble 만(임시) · 수정 목록 H1 · H3 (사용자 2026-12-07) */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -6,18 +6,27 @@ import { collectIssues, earthquakeNotice } from '../static/v2/js/model.js';
 
 const config = { enabled: true, latitude: 34, longitude: -118, radius_km: 100, min_magnitude: 4, hold_min: 30 };
 const holding = {
-  config, phase: 'holding', test: false, until_text: '14:35', events_text: 'M4.6 · 42.0 km · test place · 14:05 발생',
-  message: '지진 감지로 긴급 정지 중입니다. 14:35 이후 자동 재개 예정', note: '', stale: false,
+  config, phase: 'holding', sources: ['earthquake'], test: false, events_text: 'M4.6 · 42.0 km · test place · 14:05 발생',
+  message: '지진 감지로 긴급 정지 중입니다.', note: '', stale: false,
 };
 
-test('대기 중 · 빨간 줄 · 지진 글 · 재개 시각 · 해제 버튼', () => {
+test('유지 중 · 빨간 줄 · 지진 글 · 자동 재개 없음 · 해제 버튼', () => {
   const notice = earthquakeNotice(holding);
   assert.equal(notice.tone, 'bad');
   assert.equal(notice.title, '지진 감지 · 긴급 정지 중');
   assert.match(notice.detail, /M4\.6 · 42\.0 km/);
-  assert.match(notice.detail, /14:35 이후/);
+  assert.match(notice.detail, /자동 재개하지 않습니다/);
+  assert.match(notice.detail, /매장 화면 RESUME/);
   assert.deepEqual(notice.action, { kind: 'earthquake-release', label: '지진 정지 해제' });
   assert.equal(earthquakeNotice({ ...holding, test: true }).title, '지진 시험 정지 중');
+  // 옛 서버(세운 쪽 칸 없음) = 지진
+  assert.equal(earthquakeNotice({ ...holding, sources: undefined }).title, '지진 감지 · 긴급 정지 중');
+});
+
+test('매장 화면 STOP 유지 · 정지 해제 버튼', () => {
+  const notice = earthquakeNotice({ ...holding, sources: ['store'], events_text: '' });
+  assert.equal(notice.title, '매장 화면 STOP · 긴급 정지 중');
+  assert.deepEqual(notice.action, { kind: 'earthquake-release', label: '정지 해제' });
 });
 
 test('평소 · 감시 꺼짐 · 옛 버전(칸 없음)은 줄 없음 · 목록 못 읽으면 경고', () => {
@@ -30,9 +39,10 @@ test('평소 · 감시 꺼짐 · 옛 버전(칸 없음)은 줄 없음 · 목록 
 });
 
 test('사람 확인 · 이유와 해제 버튼', () => {
-  const notice = earthquakeNotice({ ...holding, phase: 'needs_check', note: '대기 종료 · 알람 모터 2번 · 자동 재개 안 함' });
+  const notice = earthquakeNotice({ ...holding, phase: 'needs_check', note: '2번 모터 서보 ON 실패: alarm' });
   assert.equal(notice.tone, 'bad');
-  assert.match(notice.detail, /알람 모터 2번/);
+  assert.equal(notice.title, '정지 해제 · 재개 실패');
+  assert.match(notice.detail, /2번 모터 서보 ON 실패/);
   assert.equal(notice.action.kind, 'earthquake-release');
 });
 

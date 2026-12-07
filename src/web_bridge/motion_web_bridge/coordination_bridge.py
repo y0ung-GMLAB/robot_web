@@ -266,6 +266,8 @@ class CoordinationWebBridge:
             'acknowledge_group_error', 'initialize_group',
             # 시간표 재생 · 재생 방식 · 회차 간격 · 마스터 그룹 화면 · 수정 목록 186
             'timetable_set',
+            # 매장 화면 RESUME · 마스터의 사람 그룹 정지(시간표 · 193) 지움 · humble 만(임시) · H3
+            'schedule_resume',
         }
         if command not in allowed:
             raise ValueError('지원하지 않는 DDS 그룹 실행 요청입니다')
@@ -293,6 +295,9 @@ class CoordinationWebBridge:
             if command == 'stop_after_cycle':
                 # 스케줄 끝이면 PC 마다 기준점 주차 → 서보 OFF · 수정 목록 36
                 request['reason'] = str(payload.get('reason') or '')
+            if command == 'stop_now' and payload.get('cause'):
+                # 정지 이유 · 누른 버튼 이름 · 참가 PC 로그 「재생 정지 · 그룹 정지 · floating1 · 「즉시 정지」 버튼」 · H2
+                request['cause'] = str(payload.get('cause'))
             if command == 'timetable_set':
                 # 보낸 칸만 · 연동 노드가 검사(마스터만 · 자동보다 짧은 간격 거부)
                 for key in ('mode', 'period_sec', 'initial_move_time_sec'):
@@ -646,11 +651,14 @@ def local_motion_control(bridge: Any, payload: Mapping[str, Any]) -> Dict[str, A
         ignored = stop_now_not_ours(bridge, str(payload.get('execution_id') or ''))
         if ignored:
             return {'success': True, 'ignored': True, 'message': ignored}
-        return bridge.coordination_stop_now()
+        # 연동 노드가 실은 정지 이유(그룹 정지 · 진행 PC) · 로컬 직접 길과 같은 글 · H2
+        cause = str(payload.get('cause') or '')
+        return bridge.coordination_stop_now(cause) if cause else bridge.coordination_stop_now()
     if command in {'cancel_before_start', 'group_cancel'}:
-        return group_run_request.cancel_result(bridge.motion_group_cancel({
-            'execution_id': str(payload.get('execution_id') or ''),
-        }))
+        request = {'execution_id': str(payload.get('execution_id') or '')}
+        if payload.get('cause'):
+            request['cause'] = str(payload.get('cause'))
+        return group_run_request.cancel_result(bridge.motion_group_cancel(request))
     if command == 'group_join_commit':
         # 도는 그룹에 복귀한 PC · 합류 확정 · 수정 목록 30-3
         return bridge.motion_group_join_commit(group_run_request.join_commit_request(payload))

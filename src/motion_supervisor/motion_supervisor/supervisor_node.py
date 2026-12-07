@@ -213,6 +213,8 @@ class MotionSupervisor(Node):
         self._stop_boot = uuid.uuid4().hex[:12]
         self._stop_epoch = 0
         self._stop_settled = True
+        #: 마지막 정지를 보낸 쪽이 적은 이유 한 줄(「정지」 버튼 · 지진 · 그룹 정지 · N번 모터 알람) · 표지와 같이 · H2
+        self._stop_cause = ''
         self._stop_started_at = 0.0
         #: 재생 노드 상태를 마지막으로 받은 때 · 0 = 아직 못 받음 · 고장 감지에만 쓴다
         self._runtime_status_at = 0.0
@@ -591,13 +593,17 @@ class MotionSupervisor(Node):
             int(getattr(self, '_stop_epoch', 0) or 0),
         )
 
-    def _begin_stop_epoch(self) -> None:
+    def _begin_stop_epoch(self, cause: str = '') -> None:
         """정지 하나 = 표지 하나 · 이 앞의 재생 세션은 끝 · 명령 잠금 안에서 부른다
+
+        `cause` · 정지를 보낸 쪽이 적은 이유 · safety 상태 `stop_cause` 로 표지와 같이 나간다 ·
+        재생 노드가 그 표지로 선 실행의 정지 이유로 싣는다 · 웹 로그 「재생 정지 · …」 · humble 만 · H2
 
         쥔 축은 부른 쪽이 `revoke_all` 로 이미 빼앗는다 · 여기서는 세션을 닫고 「정리 중」 으로 둔다 ·
         정리 끝은 재생 노드가 새 표지를 봤다고 알려 올 때(`_apply_runtime_session`).
         """
         self._stop_epoch = int(getattr(self, '_stop_epoch', 0) or 0) + 1
+        self._stop_cause = stop_fence.cause_text(cause)
         self._stop_settled = False
         self._stop_started_at = time.monotonic()
         self._playback_session_accepted = False
@@ -768,6 +774,7 @@ class MotionSupervisor(Node):
         accepted = bool(getattr(self, '_playback_session_accepted', False))
         return {
             **stop_fence.marker_fields(self._stop_marker()),
+            'stop_cause': str(getattr(self, '_stop_cause', '') or ''),
             'stop_settled': self._stop_settled_now(),
             'playback_session': {
                 'accepted': accepted,
@@ -1388,11 +1395,11 @@ class MotionSupervisor(Node):
         request_id = str(request.get('request_id') or '')
         command = str(request.get('command') or 'ac_servo_jog')
         if command == 'safety_emergency_stop':
-            success, message = self._handle_safety_stop(emergency=True)
+            success, message = self._handle_safety_stop(emergency=True, cause=request.get('cause'))
             self._publish_result(request_id, success, message, extra=self._stop_result_fields())
             return
         if command == 'safety_motion_stop' and not self._emergency_latched:
-            success, message = self._handle_safety_stop(emergency=False)
+            success, message = self._handle_safety_stop(emergency=False, cause=request.get('cause'))
             self._publish_result(request_id, success, message, extra=self._stop_result_fields())
             return
         if not self._request_generation_is_current(request):
@@ -1459,10 +1466,10 @@ class MotionSupervisor(Node):
         if command == 'servo_alarm_policy_update':
             success, message = self._apply_servo_alarm_policy(request)
         elif command == 'safety_emergency_stop':
-            success, message = self._handle_safety_stop(emergency=True)
+            success, message = self._handle_safety_stop(emergency=True, cause=request.get('cause'))
             extra = self._stop_result_fields()
         elif command == 'safety_motion_stop' and not self._emergency_latched:
-            success, message = self._handle_safety_stop(emergency=False)
+            success, message = self._handle_safety_stop(emergency=False, cause=request.get('cause'))
             extra = self._stop_result_fields()
         elif self._emergency_latched:
             success, message = False, EMERGENCY_LATCHED_MESSAGE
@@ -1537,7 +1544,7 @@ class MotionSupervisor(Node):
         with self._command_lock:
             # 경계도 정지 하나 · 그 앞의 재생 세션 · 겹쳐 들어온 수동 요청을 표지로 끝낸다 ·
             # 전에는 0.5 s 차단이었다 · 수정 목록 200
-            self._begin_stop_epoch()
+            self._begin_stop_epoch('프로젝트 · 설정 변경')
         self._cancel_stream_ramps()
         cancelled_actions = []
         with self._command_lock:
@@ -1603,12 +1610,25 @@ class MotionSupervisor(Node):
             playback_active=playback_active,
         )
         if result.stop_required:
-            self._handle_safety_stop(emergency=False)
+            self._handle_safety_stop(emergency=False, cause=self._servo_alarm_stop_cause())
         if result.changed:
             self._publish_safety_status()
 
     def _servo_alarm_block_reason(self, axis: Optional[int] = None) -> str:
         return self._servo_alarm_guard_instance().block_reason(axis)
+
+    def _servo_alarm_stop_cause(self) -> str:
+        """알람 정지의 이유 한 줄 · 「2번 모터 알람 0x1600 과부하」 · 전체를 세운 2등급 이상만 · H2"""
+        items = [
+            item for item in self._servo_alarm_guard_instance().snapshot()['active']
+            if int(item.get('grade') or 0) >= 2
+        ]
+        parts = []
+        for item in items:
+            code = str(item.get('errorcode_hex') or '').strip() or f"0x{int(item.get('code') or 0) & 0xFFFF:04X}"
+            text = str(item.get('error_text') or '').strip()
+            parts.append(' '.join(part for part in (f"{item.get('axis')}번 모터 알람", code, text) if part))
+        return ' · '.join(parts) or '모터 알람'
 
     def _absolute_block_reason(self) -> str:
         """연결된 MINAS 드라이브 전부 앱솔루트 확인 전에는 모든 모터 동작 거부 · 수정 목록 62
@@ -3065,8 +3085,11 @@ class MotionSupervisor(Node):
             # 정지가 끊은 조작의 0x0F 는 부르는 쪽이 `still_active` 로 거른다 · 긴급 정지는 위에서 막는다 · 200
             self._command_pub.publish(self._only_driven_axes(command))
 
-    def _handle_safety_stop(self, emergency: bool) -> tuple[bool, str]:
-        """Cancel every upper-level command and publish one final safe command."""
+    def _handle_safety_stop(self, emergency: bool, cause: Any = '') -> tuple[bool, str]:
+        """Cancel every upper-level command and publish one final safe command.
+
+        `cause` · 보낸 쪽이 적은 이유 한 줄 · 표지와 같이 safety 상태에 실린다 · H2
+        """
         if self._emergency_latched and not emergency:
             return False, EMERGENCY_LATCHED_MESSAGE
         with self._command_lock:
@@ -3075,7 +3098,7 @@ class MotionSupervisor(Node):
             # 표지 먼저 · 이 순간부터 옛 재생 세션의 프레임과 정지와 겹쳐 들어온 수동 요청은 표지가 달라
             # 거절된다(램프에 새로 들어오는 것 포함) · 전에는 0.5 s 차단(긴급은 무한) · 긴급은 위 잠금이
             # 그대로 모두 막는다 · 수정 목록 200
-            self._begin_stop_epoch()
+            self._begin_stop_epoch(cause)
         # 램프 먼저 · 램프 주기는 램프 잠금을 쥔 채 발행하므로, 여기서 비우면 그 뒤로는
         # 램프 목표가 안 나간다 · 아래 「현재 위치에 서라」 가 마지막 명령 · 수정 목록 126
         self._cancel_stream_ramps()

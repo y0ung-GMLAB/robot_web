@@ -414,6 +414,22 @@ class TimetableMixin:
             self._publish_timetable(force=True)
         return {'success': True, 'message': '시간표 재생: 각 PC가 스케줄 시간표 기준으로 재생', 'sync_mode': timetable.MODE_CLOCK}
 
+    def _timetable_clear_stop(self) -> Dict[str, Any]:
+        """매장 화면 RESUME · 그 운영시간의 사람 그룹 정지(수정 목록 193)를 지운다 · 마스터만 · 다음 경계부터
+
+        사용자 2026-12-07 · RESUME = 「다시 스케줄 잡고 회차 재생」 · 수동 → 스케줄 전환(`_timetable_upkeep`)과 같은
+        결과 · 운전 모드는 바꾸지 않는다 · 슬레이브 · 정지 없음이면 아무것도 안 한다 · humble 만(임시) · H3
+        """
+        if not self._config.is_master:
+            return {'success': True, 'cleared': False, 'message': '마스터 PC 아님'}
+        current = self._tt()
+        updated = timetable.resume_schedule(current, issuer=self._config.pc_id)
+        if updated is current:
+            return {'success': True, 'cleared': False, 'message': '그룹 정지 없음'}
+        self._store_timetable(updated, '매장 화면 RESUME')
+        self._publish_timetable(force=True)
+        return {'success': True, 'cleared': True, 'message': '그룹 정지 해제 · 다음 회차부터'}
+
     def _timetable_held(self) -> Dict[str, str]:
         """시간표 회차를 아직 쥔 PC · {PC: 시간표 이름} · 이 PC(로컬 재생 상태 포함) + 연결된 PC 의 하트비트"""
         held: Dict[str, str] = {}
@@ -455,7 +471,7 @@ class TimetableMixin:
             return '스케줄 시간표 재생 중입니다. 마스터를 수동 모드로 전환한 뒤 시작하세요'
         return ''
 
-    def _timetable_stop(self, *, after_cycle: bool, reason: str = '') -> Dict[str, Any]:
+    def _timetable_stop(self, *, after_cycle: bool, reason: str = '', cause: str = '') -> Dict[str, Any]:
         """시간표 재생에서 정지 · 마스터 = 묶음에 정지 · 슬레이브 = 마스터에 요청 + 즉시 정지면 제 재생도"""
         if after_cycle and reason == SCHEDULE_END_REASON:
             # 운영시간 끝은 각 PC 가 시간표로 안다(회차 끝까지 → 주차) · 따로 할 일 없음
@@ -484,6 +500,8 @@ class TimetableMixin:
             self._call_local_control({
                 'command': 'stop_now', 'execution_id': plan_id,
                 'network_operation_id': f'tt-stop-local-{uuid.uuid4().hex}',
+                # 정지 이유 · 다른 PC 는 묶음의 정지로 서고 「그룹 정지(시간표)」 로 적는다 · H2
+                'cause': cause or '그룹 정지(시간표)',
             }, timeout_sec=3.0)
         return {
             'success': True,

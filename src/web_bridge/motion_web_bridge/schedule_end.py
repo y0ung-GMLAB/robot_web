@@ -785,7 +785,7 @@ class ScheduleEndService:
                 stop = getattr(self.bridge, 'motion_run_stop', None)
                 if callable(stop):
                     try:
-                        stop()
+                        stop('운영 종료 · 기준점 이동 시간 초과')
                     except Exception:  # noqa: BLE001 · 못 멈춰도 실패로 센다
                         pass
             return '기준점 도달 확인 시간 초과'

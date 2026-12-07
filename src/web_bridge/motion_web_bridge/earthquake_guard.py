@@ -1,26 +1,28 @@
-"""지진 감시 · USGS 실시간 지진 목록 → 긴급 정지 → 일정 시간 뒤 재개 · 수정 목록 H1 (humble 만 · 임시)
+"""정지 유지 · 지진 감시(USGS 목록) · 매장 화면 STOP → 긴급 정지 → 사람 RESUME 으로만 재개 · 수정 목록 H1 · H3
 
-사용자 2026-12-07 · LA 팝업 · 「모션과 별개로 지진 경보가 울리면 모션을 중단」 ·
-「정지는 긴급 정지 메커니즘 · 30 분 뒤 이상 없으면 초기 위치 후 다시」 · 받는 곳은 USGS 목록(①).
+사용자 2026-12-07 · LA 팝업 · 「모션과 별개로 지진 경보가 울리면 모션을 중단」 · 받는 곳은 USGS 목록(①).
+같은 날 바뀜(H3 · 브랜치 la-store-control) · 「지진 API 는 STOP 만 · 재개는 사람 RESUME 만」 ·
+매장 화면(`/store`) STOP · RESUME 과 같은 정지 상태 하나를 쓴다(둘이 꼬이지 않게).
 
 **흐름**
 
-    감시(정각 기준 30 초마다 USGS 목록) → 기준 안 지진(규모 · 매장 거리)
-      → 긴급 정지(서보 끔 · 잠김)                       phase = holding
-      → 대기 중 새 지진이면 대기 연장 · 잠김이 풀려 있으면 다시 잠금(재부팅 · 사람 재시작)
-      → 대기 끝 · 드라이브 알람 없음
+    지진(정각 기준 30 초마다 USGS 목록 · 기준 안 규모 · 매장 거리) 또는 매장 화면 STOP
+      → 긴급 정지(서보 끔 · 잠김)                       phase = holding · sources = 세운 쪽들
+      → 유지 중 새 지진 · 다시 STOP 이면 세운 쪽만 더한다 · 잠김이 풀려 있으면 다시 잠금(재부팅 · 사람 재시작)
+      → **자동 재개 없음** · 사람이 RESUME(매장 화면) · 「지진 정지 해제」(기존 화면) 을 누를 때까지
       → 프로그램 재시작 예약(잠김 해제 · 웹 서버도 다시 뜬다)   phase = resuming
       → (새 프로세스) 정지 전에 켜져 있던 서보 켜기
       → phase = idle · 재생 시작 차단 해제 → 스케줄이 초기 위치 이동 뒤 재생
-    대기 끝에 알람 · 서보 켜기 실패 · 재시작 실패 → phase = needs_check(사람 확인 · 「지진 정지 해제」)
+    재개 중 서보 켜기 실패 · 재시작 실패 → phase = needs_check(사람 확인 · RESUME 으로 다시 시도)
 
 **정하는 것**
 
-- 그룹 정지 신호는 보내지 않는다 · PC 마다 같은 목록을 같은 시각(정각 기준)에 읽어 각자 선다 ·
-  그룹 정지를 보내면 시간표 재생이 「사람 그룹 정지」 로 그 운영시간 끝까지 쉰다(수정 목록 193)
-- 대기 끝 = 정지(감지) 시각 + 대기 시간(사용자 2026-12-07 「정지 이후 30 분」) · 새 지진을 감지하면 그 시각 + 대기 시간 ·
-  PC 마다 같은 정각 기준으로 읽어 감지 시각이 같다(재개도 같이)
-- 대기 중에는 재생 · 초기 위치 · 그룹 준비를 막는다(`block_reason`) · 잠김이 풀린 틈에도 시작 안 함
+- 그룹 정지 신호는 보내지 않는다 · PC 마다 각자 선다 · 그룹 정지를 보내면 시간표 재생이 「사람 그룹 정지」 로
+  그 운영시간 끝까지 쉰다(수정 목록 193)
+- RESUME 하나가 세운 쪽 모두를 푼다(지진 · STOP) · 사용자 2026-12-07 「RESUME 이 지진 대기도 해제」
+- 유지 중에는 재생 · 초기 위치 · 그룹 준비를 막는다(`block_reason`) · 잠김이 풀린 틈에도 시작 안 함
+- 이 상태 없이 긴급 정지 잠김만 있을 때(기존 화면 「긴급 정지」)도 RESUME 이 푼다 · 정지 전 서보를 몰라
+  감지된 모터를 모두 켠다
 - 서보 다시 켜기 · 운전 모드 끔이면 안 켬 · 스케줄 모드면 이 PC 운영시간 안일 때만(밖이면 다음 운영시간
   첫 회차가 켠다)
 - 상태는 `runtime/earthquake_guard_state.json`(git 밖) · 프로그램 재시작 · 재부팅 뒤에도 이어 간다
@@ -63,6 +65,14 @@ SERVO_ON_WAIT_SEC = 15.0
 #: 기억하는 지진 번호 수 · 같은 지진으로 두 번 서지 않게
 SEEN_LIMIT = 200
 
+#: 세운 쪽 · 지진 · 매장 화면 STOP · 긴급 정지 잠김만(RESUME 이 풀 때)
+SOURCE_EARTHQUAKE = 'earthquake'
+SOURCE_STORE = 'store'
+SOURCE_LATCH = 'latch'
+#: 로그 · 재생 정지 이유(H2) · 매장 화면 글자는 화면 버튼 이름 그대로
+STORE_STOP_CAUSE = '매장 화면 STOP'
+STORE_RESUME_BY = '매장 화면 RESUME'
+
 PHASE_IDLE = 'idle'
 PHASE_HOLDING = 'holding'
 PHASE_RESUMING = 'resuming'
@@ -80,6 +90,8 @@ class GuardConfig:
     longitude: Optional[float] = None
     radius_km: float = 100.0
     min_magnitude: float = 4.0
+    #: 이보다 오래된 지진은 세지 않는다(분) · 재부팅 · 재개 뒤 같은 목록으로 다시 서지 않게 ·
+    #: 자동 재개 시간이 아니다(H3 · 재개는 사람 RESUME 만)
     hold_min: float = 30.0
 
     @property
@@ -120,7 +132,7 @@ def parse_config(payload: Any, base: Optional[GuardConfig] = None) -> GuardConfi
         longitude=number('longitude', -180.0, 180.0, '경도', optional=True),
         radius_km=number('radius_km', 1.0, 2000.0, '반경(km)'),
         min_magnitude=number('min_magnitude', 0.0, 10.0, '최소 규모'),
-        hold_min=number('hold_min', 1.0, 240.0, '대기 시간(분)'),
+        hold_min=number('hold_min', 1.0, 240.0, '지진 유효 시간(분)'),
     )
     if config.enabled and not config.located:
         raise ValueError('감시를 켜려면 매장 위도 · 경도가 필요합니다')
@@ -141,7 +153,7 @@ def feed_url(config: GuardConfig) -> str:
 
 
 def qualifying_events(feed: Any, config: GuardConfig, now: float) -> List[Dict[str, Any]]:
-    """목록에서 기준 안 지진 · 대기 시간보다 오래된 것은 뺀다(재개 뒤 같은 지진으로 다시 서지 않게)"""
+    """목록에서 기준 안 지진 · 유효 시간보다 오래된 것은 뺀다(재개 뒤 같은 지진으로 다시 서지 않게)"""
     if not config.located or not isinstance(feed, dict):
         return []
     found = []
@@ -192,6 +204,29 @@ def event_text(event: Dict[str, Any]) -> str:
     return f'M{event.get("mag")} · {event.get("km")} km{place} · {clock_text(float(event.get("origin") or 0))} 발생'
 
 
+def stop_cause(events: List[Dict[str, Any]], test: bool = False) -> str:
+    """긴급 정지 이유 한 줄 · 로그 「재생 정지 · 지진 M4.6 · 42.0 km」 · 시험이면 「지진 시험」 · H2"""
+    if test:
+        return '지진 시험'
+    parts = [f'M{event.get("mag")} · {event.get("km")} km' for event in events[:2]]
+    return '지진 ' + ' / '.join(parts) if parts else '지진'
+
+
+def event_target(event_type: str) -> str:
+    """모터 동작 로그 대상 칸 · 지진 · 매장 화면 · 해제 · 재개는 정지 유지"""
+    if str(event_type).startswith('earthquake'):
+        return '지진 감시'
+    if str(event_type).startswith('store'):
+        return '매장 화면'
+    return '정지 유지'
+
+
+def _sources(state: Dict[str, Any]) -> List[str]:
+    """세운 쪽 목록 · 알 수 없는 값은 버린다"""
+    known = (SOURCE_EARTHQUAKE, SOURCE_STORE, SOURCE_LATCH)
+    return [str(item) for item in (state.get('sources') or []) if str(item) in known]
+
+
 class EarthquakeGuard:
     """PC 하나의 지진 감시 · 상태 기계는 `tick` 하나 · 따로 스레드가 1 초마다 부른다"""
 
@@ -199,7 +234,7 @@ class EarthquakeGuard:
         self,
         *,
         workspace_root: Path,
-        emergency_stop: Callable[[], Any],
+        emergency_stop: Callable[[str], Any],
         safety_status: Callable[[], Dict[str, Any]],
         motors: Callable[[], List[Dict[str, Any]]],
         ac_servo_on: Callable[[int], Dict[str, Any]],
@@ -270,6 +305,9 @@ class EarthquakeGuard:
         if not isinstance(state, dict) or state.get('phase') not in (PHASE_IDLE, *BLOCKING_PHASES):
             return {'phase': PHASE_NEEDS_CHECK, 'seen': [], 'note': '지진 감시 상태 파일 형식 오류'}
         state.setdefault('seen', [])
+        if state.get('phase') in BLOCKING_PHASES and not state.get('sources'):
+            # H1 상태 파일 · 세운 쪽 칸이 없다 · 지진만 세웠다
+            state['sources'] = [SOURCE_EARTHQUAKE]
         return state
 
     def _save_state(self) -> None:
@@ -306,16 +344,17 @@ class EarthquakeGuard:
         return self.status()
 
     def block_reason(self) -> str:
-        """재생 · 초기 위치 · 그룹 준비 문 · 대기 중이면 사유"""
+        """재생 · 초기 위치 · 그룹 준비 문 · 유지 중이면 사유"""
         public = self._public
         phase = public.get('phase')
-        until = float(public.get('until') or 0.0)
         if phase == PHASE_HOLDING:
-            return f'지진 감지로 긴급 정지 중입니다. {clock_text(until)} 이후 자동 재개 예정'
+            if SOURCE_EARTHQUAKE in _sources(public):
+                return '지진 감지로 긴급 정지 중입니다. 매장 화면 RESUME 또는 「지진 정지 해제」 시 재개'
+            return '매장 화면 STOP 으로 긴급 정지 중입니다. 매장 화면 RESUME 시 재개'
         if phase == PHASE_RESUMING:
-            return '지진 정지 후 재개 준비 중입니다(프로그램 재시작 · 서보 ON)'
+            return '정지 해제 · 재개 준비 중입니다(프로그램 재시작 · 서보 ON)'
         if phase == PHASE_NEEDS_CHECK:
-            return '지진 정지 후 자동 재개 불가 · 확인할 일에서 「지진 정지 해제」 필요'
+            return '정지 후 재개 실패 · 모터 상태 확인 후 매장 화면 RESUME 또는 「지진 정지 해제」 필요'
         return ''
 
     def status(self) -> Dict[str, Any]:
@@ -325,15 +364,16 @@ class EarthquakeGuard:
         last_error = self._last_error
         now = self._clock()
         stale = bool(config.enabled and (not last_ok or now - last_ok > STALE_SEC))
+        phase = state.get('phase') or PHASE_IDLE
         return {
             'config': asdict(config),
-            'phase': state.get('phase') or PHASE_IDLE,
-            'until': float(state.get('until') or 0.0),
+            'phase': phase,
+            # 세운 쪽 · earthquake · store · latch · 유지 중일 때만
+            'sources': _sources(state) if phase != PHASE_IDLE else [],
             'stopped_at': float(state.get('stopped_at') or 0.0),
             'events': list(state.get('events') or [])[-5:],
             # 화면 글 · 시각은 이 PC 시간대 · 원격 화면에서도 같은 글
             'events_text': ' / '.join(event_text(event) for event in list(state.get('events') or [])[-3:]),
-            'until_text': clock_text(float(state.get('until') or 0.0)),
             'note': str(state.get('note') or ''),
             'test': bool(state.get('test')),
             'last_ok': last_ok,
@@ -342,25 +382,55 @@ class EarthquakeGuard:
             'message': self.block_reason(),
         }
 
-    def release(self) -> Dict[str, Any]:
-        """사람이 누른 「지진 정지 해제」 · 대기를 끝내고 재개 순서로(알람 확인 없이)"""
+    def resume(self, by: str = STORE_RESUME_BY) -> Dict[str, Any]:
+        """사람 RESUME · 세운 쪽 모두 풀고 재개 순서로(프로그램 재시작 → 서보 ON) · 알람 확인 없이
+
+        유지 상태가 없어도 긴급 정지 잠김이면(기존 화면 「긴급 정지」) 같은 길로 푼다 · 정지 전 서보를 모르므로
+        감지된 모터를 모두 켠다. 재시작 · 서보 켜기는 감시 스레드가 다음 틱에 한다 · 여기서 기다리지 않는다.
+        """
         with self._lock:
             phase = self._state.get('phase')
-            if phase not in BLOCKING_PHASES:
-                return {'success': True, 'message': '지진 정지 상태가 아닙니다', **self.status()}
-            self._record('earthquake_release', '지진 정지 해제(사람)', {'phase': phase})
-            # 재시작 · 서보 켜기는 감시 스레드가 다음 틱에 한다 · 여기서 기다리지 않는다
-            self._mark_resuming(self._clock(), reason='사람 해제')
-        return {'success': True, 'message': '지진 정지를 해제합니다. 프로그램 재시작 후 서보 ON', **self.status()}
+            now = self._clock()
+            if phase in BLOCKING_PHASES:
+                sources = _sources(self._state)
+                self._record('hold_release', f'정지 해제 · {by}', {'phase': phase, 'sources': sources})
+                self._mark_resuming(now, reason=by)
+                return {'success': True, 'resumed': True, 'message': '정지를 해제합니다. 프로그램 재시작 후 서보 ON',
+                        **self.status()}
+            if (self._safety_status() or {}).get('emergency_latched'):
+                self._state.update({
+                    'phase': PHASE_HOLDING,
+                    'sources': [SOURCE_LATCH],
+                    'stopped_at': now,
+                    'restore': self._detected_axes(),
+                    'events': [],
+                    'test': False,
+                })
+                self._record('hold_release', f'긴급 정지 잠김 해제 · {by}', {'sources': [SOURCE_LATCH]})
+                self._mark_resuming(now, reason=by)
+                return {'success': True, 'resumed': True, 'message': '긴급 정지를 해제합니다. 프로그램 재시작 후 서보 ON',
+                        **self.status()}
+        return {'success': True, 'resumed': False, 'message': '정지 상태가 아닙니다', **self.status()}
 
-    def simulate(self, hold_sec: float) -> Dict[str, Any]:
-        """현장 시험 · 가짜 지진 하나로 같은 길(긴급 정지 → 대기 → 재개) · 대기 시간만 짧게"""
-        hold = max(60.0, min(float(hold_sec or 0.0), 3600.0))
+    def release(self) -> Dict[str, Any]:
+        """기존 화면 「지진 정지 해제」 · 매장 화면 RESUME 과 같다"""
+        return self.resume(by='「지진 정지 해제」')
+
+    def store_stop(self, cause: str = STORE_STOP_CAUSE) -> Dict[str, Any]:
+        """매장 화면 STOP · 긴급 정지 + 유지(사람 RESUME 까지) · 이미 유지 중이어도 정지는 다시 보낸다"""
+        cause = cause or STORE_STOP_CAUSE
+        with self._lock:
+            self._hold(self._clock(), SOURCE_STORE, cause=cause)
+            self._record('store_stop', f'{cause} · 긴급 정지 · RESUME 까지 유지', {})
+        return {'success': True, 'message': '긴급 정지했습니다', **self.status()}
+
+    def simulate(self, hold_sec: Optional[float] = None) -> Dict[str, Any]:
+        """현장 시험 · 가짜 지진 하나로 같은 길(긴급 정지 → 유지 → 사람 RESUME) · `hold_sec` 는 옛 호출용 · 쓰지 않음"""
         now = self._clock()
         event = {'id': f'test-{int(now)}', 'mag': 0.0, 'km': 0.0, 'place': '시험', 'origin': now}
         with self._lock:
-            self._trigger(now, [event], until=now + hold, test=True)
-        return {'success': True, 'message': f'시험 지진 정지 · {int(hold)}초 뒤 재개', **self.status()}
+            self._trigger(now, [event], test=True)
+        return {'success': True, 'message': '시험 지진 정지 · RESUME 시 재개', **self.status()}
 
     # ------------------------------------------------------------------ 상태 기계
 
@@ -402,68 +472,65 @@ class EarthquakeGuard:
             if fresh:
                 self._trigger(now, fresh)
 
-    def _trigger(self, now: float, events: List[Dict[str, Any]], *, until: Optional[float] = None,
-                 test: bool = False) -> None:
+    def _trigger(self, now: float, events: List[Dict[str, Any]], *, test: bool = False) -> None:
         state = self._state
-        phase = state.get('phase')
-        if until is None:
-            # 정지 이후 대기 시간 · 발생 시각이 아니다 · 사용자 2026-12-07
-            until = now + self._config.hold_sec
+        again = state.get('phase') in BLOCKING_PHASES
         seen = list(state.get('seen') or []) + [event['id'] for event in events]
         state['seen'] = seen[-SEEN_LIMIT:]
+        if not again:
+            state['events'] = []
         state['events'] = (list(state.get('events') or []) + events)[-20:]
         text = ' / '.join(event_text(event) for event in events)
-        if phase in BLOCKING_PHASES:
-            # 이미 섰다 · 대기만 늘린다 · 재개 준비 중이었으면 다시 대기(재시작 뒤 다시 잠근다)
-            state['until'] = max(float(state.get('until') or 0.0), until)
-            if phase == PHASE_RESUMING:
-                state['phase'] = PHASE_HOLDING
-            state['note'] = f'추가 지진 · 대기 연장 · {text}'
-            self._save_state()
-            self._record('earthquake_extend', f'지진 추가 감지 · 대기 연장 {clock_text(state["until"])}까지 · {text}',
-                         {'events': events, 'until': state['until']})
+        # 정지가 제일 급하다 · 기록보다 먼저 · 이유는 로그 「재생 정지 · 지진 M4.6 · 42.0 km」 · H2
+        self._hold(now, SOURCE_EARTHQUAKE, cause=stop_cause(events, test), note=text, test=test)
+        if again:
+            self._record('earthquake_again', f'지진 추가 감지 · 정지 유지 · {text}', {'events': events})
             return
-        restore = self._servos_on_now()
-        state.update({
-            'phase': PHASE_HOLDING,
-            'until': until,
-            'stopped_at': now,
-            'restore': restore,
-            'test': test,
-            'note': text,
-            'restart_tries': 0,
-            'restart_requested_at': 0.0,
-        })
-        self._save_state()
-        # 정지가 제일 급하다 · 기록보다 먼저
-        try:
-            self._emergency_stop()
-        except Exception:  # noqa: BLE001 · 다음 틱에 다시 잠근다(_tick_holding)
-            logger.exception('지진 긴급 정지 요청 실패')
-        self._relatch_at = now + RELATCH_SEC
         title = '지진 시험 정지' if test else '지진 감지 · 긴급 정지'
-        self._record('earthquake_stop', f'{title} · {text} · {clock_text(until)} 이후 재개 예정',
-                     {'events': events, 'until': until, 'restore': restore, 'test': test})
+        self._record('earthquake_stop', f'{title} · {text} · RESUME 까지 유지',
+                     {'events': events, 'restore': state.get('restore'), 'test': test})
+
+    def _hold(self, now: float, source: str, *, cause: str, note: str = '', test: bool = False) -> None:
+        """유지로 · 세운 쪽 더하기 · 처음이면 켜져 있던 서보 기억 · 재개 중 · 확인 중이었으면 다시 유지 · 긴급 정지"""
+        state = self._state
+        if state.get('phase') not in BLOCKING_PHASES:
+            state.update({
+                'phase': PHASE_HOLDING,
+                'sources': [],
+                'stopped_at': now,
+                'restore': self._servos_on_now(),
+                'test': False,
+                'restart_tries': 0,
+                'restart_requested_at': 0.0,
+            })
+            if source != SOURCE_EARTHQUAKE:
+                state['events'] = []
+        else:
+            # 재개 중이었다 · 재시작 뒤 새 프로세스가 다시 잠근다(유지) · 확인 중도 다시 유지
+            state['phase'] = PHASE_HOLDING
+        if test:
+            state['test'] = True
+        sources = _sources(state)
+        if source not in sources:
+            sources.append(source)
+        state['sources'] = sources
+        state['note'] = note or cause
+        self._save_state()
+        try:
+            self._emergency_stop(cause)
+        except Exception:  # noqa: BLE001 · 다음 틱에 다시 잠근다(_tick_holding)
+            logger.exception('긴급 정지 요청 실패 · %s', cause)
+        self._relatch_at = now + RELATCH_SEC
 
     def _tick_holding(self, now: float) -> None:
+        """유지 중 · 잠김이 풀려 있으면 다시 잠근다(재부팅 · 사람 재시작) · 자동 재개 없음(H3)"""
         safety = self._safety_status() or {}
         if safety and not safety.get('emergency_latched') and now >= self._relatch_at:
-            # 재부팅 · 사람 재시작으로 잠김이 풀렸다 · 대기 중이면 다시 잠근다
             self._relatch_at = now + RELATCH_SEC
             try:
-                self._emergency_stop()
+                self._emergency_stop('정지 유지 중 다시 잠금')
             except Exception:  # noqa: BLE001
-                logger.exception('지진 대기 중 다시 잠그기 실패')
-        if now < float(self._state.get('until') or 0.0):
-            return
-        alarms = self._alarm_axes()
-        if alarms is None:
-            self._needs_check('대기 종료 · 모터 상태 확인 불가(감지된 모터 없음)')
-        elif alarms:
-            self._needs_check(f'대기 종료 · 알람 모터 {", ".join(map(str, alarms))}번 · 자동 재개 안 함')
-        else:
-            self._mark_resuming(now, reason='대기 종료 · 추가 지진 · 알람 없음')
-            self._tick_resuming(now)
+                logger.exception('정지 유지 중 다시 잠그기 실패')
 
     def _mark_resuming(self, now: float, *, reason: str) -> None:
         self._state.update({
@@ -490,13 +557,13 @@ class EarthquakeGuard:
             self._state['restart_tries'] = tries + 1
             self._state['restart_requested_at'] = now
             self._save_state()
-            self._record('earthquake_restart', f'지진 정지 해제 · 프로그램 재시작 요청({tries + 1}회)', {})
+            self._record('hold_restart', f'정지 해제 · 프로그램 재시작 요청({tries + 1}회)', {})
             try:
                 result = self._restart_program() or {}
             except Exception as exc:  # noqa: BLE001
                 result = {'success': False, 'message': str(exc)}
             if result.get('success') is False:
-                logger.warning('지진 재개 · 프로그램 재시작 요청 실패 · %s', result.get('message'))
+                logger.warning('정지 해제 · 프로그램 재시작 요청 실패 · %s', result.get('message'))
             return
         # 잠김 없음 · 새 프로세스(재시작 뒤)이거나 잠근 적이 없다 · 모터가 보일 때까지 기다린다
         if not safety or self._alarm_axes() is None:
@@ -507,16 +574,15 @@ class EarthquakeGuard:
         if problem:
             self._needs_check(problem)
             return
-        events = list(self._state.get('events') or [])
-        self._state.update({'phase': PHASE_IDLE, 'note': '', 'until': 0.0, 'restore': {}, 'test': False})
+        sources = _sources(self._state)
+        self._state.update({'phase': PHASE_IDLE, 'sources': [], 'note': '', 'restore': {}, 'test': False, 'events': []})
         self._save_state()
-        self._record('earthquake_resume', '지진 정지 해제 · 재생 재개(스케줄이 초기 위치 이동 후 재생)',
-                     {'events': events[-5:]})
+        self._record('hold_resume', '정지 해제 · 재생 재개(스케줄이 초기 위치 이동 후 재생)', {'sources': sources})
 
     def _needs_check(self, note: str) -> None:
         self._state.update({'phase': PHASE_NEEDS_CHECK, 'note': note})
         self._save_state()
-        self._record('earthquake_needs_check', f'지진 정지 · 자동 재개 불가 · {note}', {})
+        self._record('hold_needs_check', f'정지 해제 · 재개 실패 · {note}', {})
 
     # ------------------------------------------------------------------ 모터
 
@@ -551,6 +617,19 @@ class EarthquakeGuard:
                 dxl.append(axis)
         return {'ac_servo': sorted(ac), 'dynamixel': sorted(dxl)}
 
+    def _detected_axes(self) -> Dict[str, List[int]]:
+        """감지된 모터 전부 · 종류별 · 긴급 정지 잠김만 있을 때 RESUME 이 켤 대상"""
+        from . import motor_config_rules  # noqa: PLC0415 · 순환 import 피함
+
+        ac, dxl = [], []
+        for motor in self._detected():
+            axis = int(motor['controller_index'])
+            if motor_config_rules.is_ac_servo_motor(motor):
+                ac.append(axis)
+            elif motor_config_rules.is_dynamixel_motor(motor):
+                dxl.append(axis)
+        return {'ac_servo': sorted(ac), 'dynamixel': sorted(dxl)}
+
     def _restore_servos(self) -> str:
         """정지 전에 켜져 있던 서보만 다시 켠다 · '' = 됨(켤 것 없음 포함) · 아니면 이유"""
         restore = self._state.get('restore') or {}
@@ -561,8 +640,8 @@ class EarthquakeGuard:
         mode = str(self._run_mode() or '')
         if mode == 'off' or (mode == 'schedule' and not self._window_open()):
             # 끔 모드 · 운영시간 밖 · 켜지 않는다(다음 운영시간 첫 회차가 켠다)
-            self._record('earthquake_resume_servo_skip',
-                         f'지진 재개 · 서보 ON 생략(운전 모드 {mode or "-"} · 운영시간 밖이면 다음 운영시간에 ON)', {})
+            self._record('hold_resume_servo_skip',
+                         f'정지 해제 · 서보 ON 생략(운전 모드 {mode or "-"} · 운영시간 밖이면 다음 운영시간에 ON)', {})
             return ''
         on_now = set(self._servos_on_now()['ac_servo']) | set(self._servos_on_now()['dynamixel'])
         for axis in ac:

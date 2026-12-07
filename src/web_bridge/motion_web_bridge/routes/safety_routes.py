@@ -14,7 +14,7 @@ import asyncio
 
 from fastapi import FastAPI
 
-from motion_web_bridge.safety_service import SafetyService
+from motion_web_bridge.safety_service import EMERGENCY_STOP_CAUSE, MOTION_STOP_CAUSE, SafetyService
 
 
 def register_safety_routes(app: FastAPI, bridge) -> None:
@@ -27,6 +27,7 @@ def register_safety_routes(app: FastAPI, bridge) -> None:
             emergency=False,
             kind='전체 동작 정지',
             message='전체 동작 정지 명령을 보냈습니다',
+            cause=MOTION_STOP_CAUSE,
         )
 
     @app.post('/api/safety/emergency-stop')
@@ -36,4 +37,5 @@ def register_safety_routes(app: FastAPI, bridge) -> None:
             emergency=True,
             kind='긴급 정지',
             message='긴급 정지 명령을 보냈습니다',
+            cause=EMERGENCY_STOP_CAUSE,
         )

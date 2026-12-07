@@ -14,11 +14,18 @@ async function attempt(work, done) {
   }
 }
 
+/** 정지 이유 · 버튼 이름 그대로 · 로그 「재생 정지 · 「정지」 버튼」 · 감독 정지보다 재생 정지가 먼저 닿아도 같은 글 · H2 */
+export const STOP_CAUSE = Object.freeze({
+  stop: '「정지」 버튼',
+  emergency: '「긴급 정지」 버튼',
+  now: '「즉시 정지」 버튼',
+});
+
 /** 정지 · 서보는 켠 채 그 자리 */
 export function stopAll() {
   return attempt(async () => {
     await api('POST', '/api/safety/motion-stop');
-    await api('POST', '/api/motion-run/stop').catch(() => null);
+    await api('POST', '/api/motion-run/stop', { body: { cause: STOP_CAUSE.stop } }).catch(() => null);
   }, '정지했습니다. 서보 ON 유지.');
 }
 
@@ -26,7 +33,7 @@ export function stopAll() {
 export function emergencyStop() {
   return attempt(async () => {
     await api('POST', '/api/safety/emergency-stop');
-    await api('POST', '/api/motion-run/stop').catch(() => null);
+    await api('POST', '/api/motion-run/stop', { body: { cause: STOP_CAUSE.emergency } }).catch(() => null);
   }, '긴급 정지했습니다. 서보 OFF 상태이며 프로그램 재시작 시 해제합니다.');
 }
 
@@ -60,16 +67,17 @@ export async function updateAll() {
   return attempt(() => api('POST', '/api/system/update-all', { timeoutMs: 60000 }), (r) => r?.message || '업데이트를 시작했습니다');
 }
 
-/** 지진 정지 해제 · 사람이 확인한 뒤 · 서버가 프로그램 재시작 → 정지 전 서보 ON → 스케줄 재생 · humble 만(임시) · H1 */
+/** 정지 해제(지진 · 매장 화면 STOP) · 사람이 확인한 뒤 · 서버가 프로그램 재시작 → 정지 전 서보 ON → 스케줄 재생 ·
+ *  매장 화면 RESUME 과 같은 길 · humble 만(임시) · H1 · H3 */
 export async function earthquakeRelease() {
   const ok = await confirmBox({
-    title: '지진 정지를 해제할까요?',
+    title: '정지를 해제할까요?',
     body: '구조물과 모터 상태를 확인한 뒤 해제하세요.\n해제하면 프로그램을 재시작하고, 정지 전에 켜져 있던 서보를 ON 합니다.\n스케줄 모드이면 초기 위치로 이동한 뒤 재생합니다.',
     confirmLabel: '해제', tone: 'warning',
   });
   if (!ok) return null;
   return attempt(() => api('POST', '/api/safety/earthquake/release', { body: { confirmed: true }, timeoutMs: 10000 }),
-    (r) => r?.message || '지진 정지를 해제합니다');
+    (r) => r?.message || '정지를 해제합니다');
 }
 
 export async function faultReset() {
@@ -152,7 +160,9 @@ export function initializeGroup(settings = {}) {
 
 /** 지금 멈춤 · 재생만 멈춘다 · 서보는 켠 채 그 자리 */
 export function stopNow(group) {
-  return attempt(() => (group ? control({ command: 'stop_now' }) : api('POST', '/api/motion-run/stop')),
+  return attempt(() => (group
+    ? control({ command: 'stop_now', cause: STOP_CAUSE.now })
+    : api('POST', '/api/motion-run/stop', { body: { cause: STOP_CAUSE.now } })),
     group ? '그룹 전체를 정지했습니다. 서보 ON 유지.' : '정지했습니다. 서보 ON 유지.');
 }
 

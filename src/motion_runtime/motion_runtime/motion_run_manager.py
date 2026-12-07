@@ -417,6 +417,9 @@ class MotionRunManager(Node):
             if marker == getattr(self, '_seen_stop_marker', None):
                 return
             self._seen_stop_marker = marker
+            if self._run_session_alive() and getattr(self, '_run_stop_marker', None) != marker:
+                # 이 실행을 세우는 감독 정지 · 보낸 쪽이 적은 이유(버튼 · 지진 · 그룹 · N번 모터 알람) · H2
+                self._note_stop_cause_locked(safety.get('stop_cause'))
         if not stop_fence.hard_block_reason(safety):
             # 알람 · 긴급 · 앱솔루트와 함께 온 정지는 재생기가 오류로 끝낸다(이유가 남아야 한다)
             self.stop_for_supervisor(marker)
@@ -579,11 +582,11 @@ class MotionRunManager(Node):
         router.register('group_initialize_at', self._group.schedule_initialization)
         # 시간표 재생 · 회차 하나 = 시작 시각이 박힌 명령 하나 · 수정 목록 206
         router.register('group_cycle_at', self._group.schedule_timed_cycle)
-        router.register('group_cancel', self._group.cancel)
+        router.register('group_cancel', self._group_cancel_with_cause)
         # 도는 그룹에 복귀 · 합류 확정 · 수정 목록 30-3
         router.register('group_join_commit', self._group.commit_join)
         router.register('set_live_override', self._set_live_override)
-        router.register('stop', lambda payload: self._handle_stop())
+        router.register('stop', self._handle_stop)
         router.register('stop_after_cycle', self._handle_stop_after_cycle)
         return router
 
@@ -1394,7 +1397,43 @@ class MotionRunManager(Node):
                 self._publish_status()
             time.sleep(0.5)
 
-    def _handle_stop(self) -> Dict[str, Any]:
+    # ------------------------------------------------------------------ #
+    # 정지 이유 · 「재생 정지 · 「정지」 버튼」 같은 로그 한 줄 · humble 만 · H2
+    #
+    # 정지를 보낸 쪽이 `cause` 를 싣는다(재생 정지 요청 · 감독 정지 표지의 `stop_cause`) · 실행 하나에
+    # **처음 온 이유**만 남긴다 · 「정지」 버튼 뒤에 따라오는 그룹 정지 · 재생 정지 요청이 덮지 않게 ·
+    # 실행 번호(`_run_seq`)로 묶어 다음 실행 상태에는 실리지 않는다.
+    # ------------------------------------------------------------------ #
+
+    def _note_stop_cause_locked(self, value: Any) -> None:
+        """`_run_lock` 안에서 · 이 실행에 아직 이유가 없을 때만 적는다"""
+        text = stop_fence.cause_text(value)
+        if not text:
+            return
+        run = int(getattr(self, '_run_seq', 0) or 0)
+        if getattr(self, '_stop_cause_run', None) == run and getattr(self, '_stop_cause_text', ''):
+            return
+        self._stop_cause_run = run
+        self._stop_cause_text = text
+
+    def _note_stop_cause(self, payload: Any) -> None:
+        if not isinstance(payload, dict):
+            return
+        with self._run_lock:
+            self._note_stop_cause_locked(payload.get('cause'))
+
+    def _stop_cause_for_status(self) -> str:
+        """`_run_lock` 안에서 · 지금 실행의 정지 이유 · 없으면 빈 글자"""
+        if getattr(self, '_stop_cause_run', None) != int(getattr(self, '_run_seq', 0) or 0):
+            return ''
+        return str(getattr(self, '_stop_cause_text', '') or '')
+
+    def _group_cancel_with_cause(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        self._note_stop_cause(payload)
+        return self._group.cancel(payload)
+
+    def _handle_stop(self, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        self._note_stop_cause(payload)
         current = self.status()
         if current.get('automation_run'):
             try:
@@ -1442,6 +1481,7 @@ class MotionRunManager(Node):
         }
 
     def _handle_stop_after_cycle(self, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        self._note_stop_cause(payload)
         current = self.status()
         # 스케줄 구간 끝이면 `schedule_end` · 그룹 끝 문구를 가른다 · 수정 목록 141
         reason = str(payload.get('reason') or '') if isinstance(payload, dict) else ''
@@ -1815,6 +1855,8 @@ class MotionRunManager(Node):
             thread = getattr(self, '_run_thread', None)
             result['run_task_active'] = bool(thread is not None and thread.is_alive())
             result['run_id'] = int(getattr(self, '_run_seq', 0) or 0)
+            # 이 실행을 세운 쪽이 적은 이유 · 웹 로그 「재생 정지 · …」 · H2
+            result['stop_cause'] = self._stop_cause_for_status()
         result['live_overrides'] = self.live_override_snapshot()
         # 다시 체크했지만 다음 회차를 기다리는 조인트 · 95
         player = getattr(self, '_player', None)

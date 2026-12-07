@@ -40,19 +40,15 @@ def register_earthquake_routes(app: FastAPI, bridge) -> None:
 
     @app.post('/api/safety/earthquake/release')
     async def earthquake_release(request: Request):
-        # 사람 해제 · 대기를 끝내고 재개(프로그램 재시작 → 서보 ON) · 확인 표시가 있어야 한다
+        # 사람 해제 · 정지 유지(지진 · 매장 화면 STOP)를 풀고 재개(프로그램 재시작 → 서보 ON) · 매장 화면 RESUME 과
+        # 같다 · 확인 표시가 있어야 한다
         if (await _body(request)).get('confirmed') is not True:
             raise HTTPException(status_code=400, detail='confirmed: true 가 필요합니다')
         return await asyncio.to_thread(_guard().release)
 
     @app.post('/api/safety/earthquake/test')
     async def earthquake_test(request: Request):
-        # 현장 시험 · 가짜 지진으로 긴급 정지 → hold_sec 뒤 재개 · 모터가 실제로 선다
-        body = await _body(request)
-        if body.get('confirmed') is not True:
+        # 현장 시험 · 가짜 지진으로 긴급 정지 → 유지(RESUME 시 재개) · 모터가 실제로 선다 · hold_sec 는 받아도 안 쓴다(H3)
+        if (await _body(request)).get('confirmed') is not True:
             raise HTTPException(status_code=400, detail='confirmed: true 가 필요합니다')
-        try:
-            hold_sec = float(body.get('hold_sec') or 120)
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail='hold_sec 가 숫자가 아닙니다') from exc
-        return await asyncio.to_thread(_guard().simulate, hold_sec)
+        return await asyncio.to_thread(_guard().simulate)

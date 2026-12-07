@@ -284,6 +284,7 @@ class ClockDriver:
                 'command': 'stop_now',
                 'execution_id': run['plan_id'],
                 'network_operation_id': f'tt-halt-{uuid.uuid4().hex}',
+                'cause': '그룹 정지(시간표)',
             })
             self._note_release(result)
             self._info(f'시간표 재생 · 놓친 즉시 정지 · {run["plan_id"]} · {result.get("message") or ""}')
@@ -296,6 +297,8 @@ class ClockDriver:
                 'command': 'stop_now',
                 'execution_id': run['plan_id'],
                 'network_operation_id': f'tt-stop-{uuid.uuid4().hex}',
+                # 정지 이유 · 로그 「재생 정지 · 그룹 정지(시간표)」 · H2
+                'cause': '그룹 정지(시간표)',
             })
             self._note_release(result)
             self._info(f'시간표 재생 · 즉시 정지 · {run["plan_id"]} · {result.get("message") or ""}')

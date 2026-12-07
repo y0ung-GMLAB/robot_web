@@ -28,6 +28,7 @@ class _Bridge:
 
     def __init__(self, state='idle', *, group='', notice=None, stops=True):
         self.events = []
+        self.causes = []
         self.state = state
         self._group = group
         self._notice = notice if notice is not None else {'success': True}
@@ -50,12 +51,14 @@ class _Bridge:
     def cached_run_status(self):
         return {'state': self.state}
 
-    def request_safety_stop(self, emergency):
+    def request_safety_stop(self, emergency, cause=''):
         self.events.append(('safety_stop', emergency))
+        self.causes.append(cause)
         return {'success': True}
 
-    def motion_run_stop(self):
+    def motion_run_stop(self, cause=''):
         self.events.append('motion_run_stop')
+        self.causes.append(cause)
         if self._stops:
             self.state = 'stopped'
         return {'success': True}
@@ -125,6 +128,8 @@ def test_stop_first_tells_the_group_then_stops_then_restarts(monkeypatch):
     assert bridge.events == [
         'notify', ('safety_stop', False), 'motion_run_stop', BOTH,
     ]
+    # 로그 「재생 정지 · 프로그램 재시작」 · 감독 정지 · 재생 정지 둘 다 같은 이유 · H2
+    assert bridge.causes == ['프로그램 재시작', '프로그램 재시작']
     assert '재생을 정지했습니다' in result['message']
 
 
@@ -175,7 +180,7 @@ def test_the_restart_waits_for_the_supervisors_stop_settled_not_the_run_cache(mo
     bridge = _Bridge('running', stops=False)
     waited = []
 
-    def request_safety_stop(emergency):
+    def request_safety_stop(emergency, cause=''):
         bridge.events.append(('safety_stop', emergency))
         return {'success': True, 'supervisor_result': {'stop_boot': 'b', 'stop_epoch': 4}}
 
@@ -200,7 +205,7 @@ def test_the_restart_waits_for_the_supervisors_stop_settled_not_the_run_cache(mo
 def test_the_settle_wait_is_only_a_failure_detector(monkeypatch):
     """확인이 상한 안에 안 온다(재생 노드가 멈춤) · 그래도 다시 시작은 간다 · 이유는 남긴다"""
     bridge = _Bridge('running', stops=False)
-    bridge.request_safety_stop = lambda _e: {
+    bridge.request_safety_stop = lambda _e, _cause='': {
         'success': True, 'supervisor_result': {'stop_boot': 'b', 'stop_epoch': 4},
     }
     asked = []

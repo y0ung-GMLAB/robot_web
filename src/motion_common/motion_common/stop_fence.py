@@ -41,6 +41,20 @@ STREAMING_STATES = frozenset({'initializing', 'running'})
 SESSION_ENDED_STATES = frozenset({'idle', 'ready', 'stopped', 'stopping', 'error', 'blocked'})
 
 
+#: 정지 이유 한 줄의 길이 상한 · 「재생 정지 · …」 로그 한 줄 · humble 만 · H2
+STOP_CAUSE_MAX_CHARS = 200
+
+
+def cause_text(value: Any) -> str:
+    """정지를 보낸 쪽이 적은 이유 · 글자만 · 앞뒤 공백 없이 · 길면 자른다 · 없으면 빈 글자 · H2
+
+    예 · 「「정지」 버튼」 · 「지진 M4.6 · 42.0 km」 · 「그룹 정지 · floating1 · 「정지」 버튼」 · 「2번 모터 알람 0x1600 과부하」
+    """
+    if value is None or isinstance(value, (dict, list, tuple, set)):
+        return ''
+    return ' '.join(str(value).split())[:STOP_CAUSE_MAX_CHARS]
+
+
 def marker(payload: Any, prefix: str = 'stop_') -> Optional[Marker]:
     """상태 JSON 의 표지 · 없으면 None(옛 감독 · 아직 못 받음)"""
     if not isinstance(payload, Mapping):

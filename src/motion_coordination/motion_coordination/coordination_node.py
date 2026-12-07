@@ -88,7 +88,7 @@ from .timetable_node import TIMETABLE_STOP_COMMAND, TimetableMixin
 from .schedule_lead import (
     SCHEDULED_COMMANDS, ScheduleLeadPlanner, command_kind, is_not_accepted_rejection,
 )
-from motion_common import group_env, group_run_request, topics
+from motion_common import group_env, group_run_request, stop_fence, topics
 from motion_common.repeat_policy import GROUP_LOCKSTEP, normalize_group_sync_mode
 from motion_common.run_state import GROUP_CYCLE_FINISHING_PHASE, group_stop_skip_reason
 from motion_common.timing import INITIAL_MOVE_FALLBACK_SEC, initial_move_sec
@@ -131,6 +131,18 @@ _RUNTIME_DIRECT = {
     'cancel_before_start': 'group_cancel',
 }
 _STOP_COMMANDS = frozenset({'stop_motion', 'stop_initialize', 'stop_now'})
+#: `stop_reason` 칸의 코드 값 · 사람이 읽는 정지 이유가 아니다(회차 후 정지 · 시간표 정지에서 쓴다)
+_STOP_REASON_CODES = frozenset({'now', 'after_cycle', SCHEDULE_END_REASON})
+
+
+def group_stop_cause(coordinator_id: str, reason: Any = '') -> str:
+    """참가 PC 로그 「재생 정지 · 그룹 정지 · floating1 · 「정지」 버튼」 · 진행 PC 가 즉시 정지 명령의
+    `stop_reason` 에 이유를 싣는다(칸은 원래 있다 · 연동 버전 그대로) · humble 만 · H2"""
+    head = f'그룹 정지 · {coordinator_id}' if str(coordinator_id or '').strip() else '그룹 정지'
+    text = stop_fence.cause_text(reason)
+    if not text or text in _STOP_REASON_CODES:
+        return head
+    return f'{head} · {text}'
 
 #: 시계 왕복을 재는 통로의 QoS · **최선형이어야 한다** · §6-299
 #:
@@ -1304,6 +1316,9 @@ class MotionCoordinationNode(TimetableMixin, Node):
                     'command': 'stop_now' if command == 'stop_now' else 'group_cancel',
                     'execution_id': message.execution_id,
                     'network_operation_id': message.command_id,
+                    'cause': group_stop_cause(
+                        message.coordinator_id, getattr(message, 'stop_reason', ''),
+                    ),
                 }, timeout_sec=release_timeout)
                 event = 'stopped'
                 with self._lock:
@@ -2066,6 +2081,9 @@ class MotionCoordinationNode(TimetableMixin, Node):
                 result = self._start_group_execution(request=request)
             elif command == 'timetable_set':
                 result = self._timetable_set(request)
+            elif command == 'schedule_resume':
+                # 매장 화면 RESUME · 사람 그룹 정지(시간표) 지움 · 마스터만 · humble 만(임시) · H3
+                result = self._timetable_clear_stop()
             elif command == 'initialize_group':
                 blocker = self._timetable_human_start_blocker() if self._timetable_clock() else ''
                 if blocker:
@@ -2080,9 +2098,9 @@ class MotionCoordinationNode(TimetableMixin, Node):
                     after_cycle=True, reason=str(request.get('reason') or ''),
                 )
             elif command in {'stop_now', 'stop_motion'} and self._timetable_routes_stop(''):
-                result = self._timetable_stop(after_cycle=False)
+                result = self._timetable_stop(after_cycle=False, cause=str(request.get('cause') or ''))
             elif command in {'stop_now', 'stop_motion'}:
-                result = self._request_group_stop(after_cycle=False)
+                result = self._request_group_stop(after_cycle=False, cause=str(request.get('cause') or ''))
             elif command == 'acknowledge_group_error':
                 result = self._acknowledge_coordination_error()
             elif command == 'planned_restart':
@@ -3463,7 +3481,7 @@ class MotionCoordinationNode(TimetableMixin, Node):
 
         threading.Thread(target=send, name='group-note', daemon=True).start()
 
-    def _request_group_stop(self, *, after_cycle: bool, reason: str = '') -> Dict[str, Any]:
+    def _request_group_stop(self, *, after_cycle: bool, reason: str = '', cause: str = '') -> Dict[str, Any]:
         if getattr(self, '_aligned_start', None):
             # 회차 끝에 맞춰 미뤄 둔 시작도 버린다 · 끊김 시험 I
             self._aligned_start = None
@@ -3508,7 +3526,7 @@ class MotionCoordinationNode(TimetableMixin, Node):
         else:
             outcome = self._issue_stop_now(
                 execution_id=execution_id, participants=participants,
-                cycle_number=cycle_number,
+                cycle_number=cycle_number, cause=cause or '그룹 정지 요청',
             )
             local = outcome.local_result
             dds_stop_published = outcome.dds_stop_published
@@ -4757,10 +4775,12 @@ class MotionCoordinationNode(TimetableMixin, Node):
         if not target:
             return None   # 준비 · 복귀 준비 · 운영 로그 · 모르는 명령 · 웹 길
         if target == 'group_cancel':
-            return group_run_request.cancel_result(link.request(
-                target, {'execution_id': str(payload.get('execution_id') or '')},
-                timeout_sec=timeout_sec,
-            ))
+            body = {'execution_id': str(payload.get('execution_id') or '')}
+            cause = stop_fence.cause_text(payload.get('cause'))
+            if cause:
+                # 시작 전 풀기 · 참가 PC 로그 「재생 정지 · 그룹 정지 · 진행 PC」 · H2
+                body['cause'] = cause
+            return group_run_request.cancel_result(link.request(target, body, timeout_sec=timeout_sec))
         if target == 'group_join_commit':
             return link.request(target, group_run_request.join_commit_request(payload), timeout_sec=timeout_sec)
         if target == 'group_cycle_at':
@@ -4787,9 +4807,11 @@ class MotionCoordinationNode(TimetableMixin, Node):
         skipped = group_stop_skip_reason(runtime, safety, str(payload.get('execution_id') or ''))
         if skipped:
             return {'success': True, 'ignored': True, 'message': skipped}
-        request_id = link.safety_stop()
+        # 정지 이유 · 감독 표지와 재생 정지 요청 둘 다에 · 어느 쪽이 먼저 닿아도 같은 글 · H2
+        cause = stop_fence.cause_text(payload.get('cause'))
+        request_id = link.safety_stop(cause)
         try:
-            result = link.request('stop', {}, timeout_sec=timeout_sec)
+            result = link.request('stop', {'cause': cause} if cause else {}, timeout_sec=timeout_sec)
         except LinkUnavailable:
             fallback = self._local_http('/api/coordination/local-control', payload, timeout_sec=timeout_sec)
             return {**fallback, 'safety_stop': {'success': True, 'request_id': request_id}}
@@ -4816,8 +4838,10 @@ class MotionCoordinationNode(TimetableMixin, Node):
 
     def _issue_stop_now(
         self, *, execution_id: str, participants: tuple[str, ...],
-        cycle_number: int, command_id: str = '',
+        cycle_number: int, command_id: str = '', cause: str = '',
     ) -> SafetyStopOutcome:
+        """`cause` · 정지 이유 한 줄 · 이 PC 재생 정지와 참가 PC 명령(`stop_reason`)에 싣는다 · H2"""
+        cause = stop_fence.cause_text(cause)
         with self._lock:
             self._cancelled_execution_ids.add(str(execution_id))
             # 「연락 끊김」 으로 그대로 재생하는 PC 도 즉시 정지는 받는다 · 183
@@ -4826,7 +4850,7 @@ class MotionCoordinationNode(TimetableMixin, Node):
         stop_message = self._new_command(
             command='stop_now', execution_id=execution_id,
             cycle_number=cycle_number, participants=reach or participants,
-            command_id=command_id,
+            command_id=command_id, stop_reason=cause,
         )
 
         def local_stop() -> Mapping[str, Any]:
@@ -4838,6 +4862,7 @@ class MotionCoordinationNode(TimetableMixin, Node):
                 'command': 'stop_now',
                 'execution_id': execution_id,
                 'network_operation_id': stop_message.command_id,
+                'cause': cause or '그룹 정지',
             }, timeout_sec=3.0)
 
         return self._safety_stop.stop_now(
@@ -5632,6 +5657,7 @@ class MotionCoordinationNode(TimetableMixin, Node):
             execution_id=execution_id, participants=participants,
             cycle_number=cycle_number,
             command_id=f'cycle-failure-{uuid.uuid4().hex}',
+            cause=f'그룹 회차 실패 · {reason}',
         )
         with self._lock:
             self._execution.stop_now(error=True)
@@ -5672,6 +5698,7 @@ class MotionCoordinationNode(TimetableMixin, Node):
             execution_id=execution_id, participants=participants,
             cycle_number=cycle_number,
             command_id=f'peer-failure-{uuid.uuid4().hex}',
+            cause=f'참가 PC 오류 · {reason}',
         )
         with self._lock:
             self._execution.stop_now(error=True)
@@ -5722,6 +5749,7 @@ class MotionCoordinationNode(TimetableMixin, Node):
             execution_id=execution_id, participants=participants,
             cycle_number=cycle_number,
             command_id=f'quiet-release-{uuid.uuid4().hex}',
+            cause=str(reason or ''),
         )
         with self._lock:
             if self._execution.execution_id == execution_id:
@@ -5786,6 +5814,7 @@ class MotionCoordinationNode(TimetableMixin, Node):
             participants=participants,
             cycle_number=cycle_number,
             command_id=f'shutdown-{uuid.uuid4().hex}',
+            cause='연동 노드 종료',
         )
         with self._lock:
             self._execution.stop_now(error=True)

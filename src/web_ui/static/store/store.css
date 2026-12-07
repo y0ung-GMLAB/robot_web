@@ -1,0 +1,207 @@
+/* 매장 화면 · 버튼 두 개 · 상태 한 단어 · 어두운 바탕 · 레이아웃 고정(글이 바뀌어도 크기 그대로) · humble 만(임시) · 수정 목록 H3 */
+:root {
+  --bg: #101114;
+  --panel: #1b1d22;
+  --text: #f4f5f7;
+  --muted: #a3a8b3;
+  --ok: #2fbf71;
+  --warn: #f0b429;
+  --bad: #ff4d4f;
+  --idle: #8a909c;
+  --stop: #d92d2f;
+  --stop-down: #a81f21;
+  --resume: #1f9d55;
+  --resume-down: #15703c;
+  --tabs-h: 72px;
+  --status-h: clamp(110px, 22vh, 200px);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+}
+
+body {
+  display: grid;
+  grid-template-rows: var(--tabs-h) var(--status-h) 1fr;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* 탭 · 같은 너비 · 높이 고정 */
+.tabs {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tab {
+  flex: 1 1 0;
+  min-width: 72px;
+  height: 56px;
+  border: 2px solid #2c3038;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom-width: 6px;
+}
+.tab.active { color: var(--text); border-color: #5b6270; background: #262a31; }
+.tab[data-tone="ok"] { border-bottom-color: var(--ok); }
+.tab[data-tone="warn"] { border-bottom-color: var(--warn); }
+.tab[data-tone="bad"] { border-bottom-color: var(--bad); }
+.tab[data-tone="idle"] { border-bottom-color: var(--idle); }
+
+/* 상태 · 한 단어 · 높이 고정 */
+.status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 20px;
+  overflow: hidden;
+}
+.headline {
+  font-size: clamp(44px, 10vmin, 110px);
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.status[data-tone="ok"] .headline { color: var(--ok); }
+.status[data-tone="warn"] .headline { color: var(--warn); }
+.status[data-tone="bad"] .headline { color: var(--bad); }
+.status[data-tone="idle"] .headline { color: var(--idle); }
+
+/* 버튼 · 크기 고정 · 사이 띄움 · 가로 화면 = 옆으로 · 세로 화면 = 위아래 */
+.buttons {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(40px, 7vw, 120px);
+  padding: 8px 24px 40px;
+  min-height: 0;
+}
+@media (orientation: portrait) {
+  .buttons { flex-direction: column; gap: clamp(32px, 5vh, 64px); }
+}
+.big {
+  flex: none;
+  width: min(36vw, 420px);
+  height: min(38vh, 280px);
+  border: none;
+  border-radius: 24px;
+  color: #fff;
+  font-family: inherit;
+  font-size: clamp(36px, 7.5vmin, 84px);
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 80ms ease;
+}
+@media (orientation: portrait) {
+  .big { width: min(78vw, 420px); height: min(24vh, 220px); }
+}
+.stop { background: var(--stop); box-shadow: 0 8px 0 var(--stop-down); }
+.resume { background: var(--resume); box-shadow: 0 8px 0 var(--resume-down); }
+.big:active, .big.pressed { transform: translateY(5px); box-shadow: 0 3px 0 rgba(0, 0, 0, 0.4); }
+
+/* 알림 · 겹쳐 띄움 */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  max-width: min(92vw, 900px);
+  padding: 14px 22px;
+  border-radius: 14px;
+  background: #2a2e36;
+  border: 2px solid var(--ok);
+  font-size: 19px;
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+.toast[data-tone="bad"] { border-color: var(--bad); }
+.toast.show { opacity: 1; }
+
+/* RESUME 확인 창 */
+.dialog {
+  border: none;
+  border-radius: 20px;
+  padding: 28px;
+  width: min(92vw, 520px);
+  background: var(--panel);
+  color: var(--text);
+}
+.dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+.dialog h2 { margin: 0 0 12px; font-size: 28px; }
+.dialog p { margin: 0 0 20px; font-size: 18px; line-height: 1.4; color: var(--muted); }
+.dialog-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+.dialog-buttons button {
+  height: 64px;
+  border: none;
+  border-radius: 14px;
+  font-size: 22px;
+  font-weight: 800;
+  color: #fff;
+}
+.dialog-buttons .secondary { background: #3a3f49; }
+.dialog-buttons .primary { background: var(--resume); }
+
+/* 화면 잠금 · 비밀번호 넣기 전에는 이것만(탭 · 상태 · 버튼은 자리만 두고 안 보임) */
+body[data-auth="unknown"] .tabs,
+body[data-auth="unknown"] .buttons,
+body[data-auth="locked"] .tabs,
+body[data-auth="locked"] .status,
+body[data-auth="locked"] .buttons { visibility: hidden; }
+.lock {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+}
+.lock[hidden] { display: none; }
+.lock-form { width: min(88vw, 420px); display: grid; gap: 12px; }
+.lock-form h1 { margin: 0 0 8px; font-size: 30px; font-weight: 800; letter-spacing: 0.04em; text-align: center; }
+.lock-form input {
+  width: 100%;
+  height: 60px;
+  font-size: 24px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 2px solid #3a3f49;
+  background: var(--panel);
+  color: var(--text);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.lock-error { height: 22px; color: var(--bad); font-size: 17px; text-align: center; visibility: hidden; }
+.lock-form button {
+  height: 64px;
+  border: none;
+  border-radius: 14px;
+  background: var(--resume);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 800;
+}
+.lock-form button:disabled { opacity: 0.6; }

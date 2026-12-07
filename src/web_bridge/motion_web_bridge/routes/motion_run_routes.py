@@ -166,9 +166,15 @@ def register_motion_run_routes(app: FastAPI, bridge, safety_first_stop) -> None:
             return {'success': False, 'message': f'서버 내부 오류: {exc}'}
 
     @app.post('/api/motion-run/stop')
-    async def motion_run_stop():
+    async def motion_run_stop(request: Request):
+        # 몸통은 선택 · `cause` = 누른 버튼 이름(「즉시 정지」 등) · 없으면 「정지 요청」 · H2
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001 · 빈 몸통
+            body = {}
+        cause = str(body.get('cause') or '') if isinstance(body, dict) else ''
         return await asyncio.to_thread(
-            safety_first_stop, bridge, bridge.motion_run_stop,
+            safety_first_stop, bridge, bridge.motion_run_stop, cause=cause or '정지 요청',
         )
 
     @app.post('/api/motion-run/stop-after-cycle')

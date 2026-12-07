@@ -144,7 +144,7 @@ class _Robot:
             self.after_init()
         return reply
 
-    def _stop(self):
+    def _stop(self, cause=''):
         self.calls.append(('stop',))
         self.state = 'stopped'
         if self.after_stop:

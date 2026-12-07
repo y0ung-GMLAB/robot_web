@@ -42,6 +42,9 @@ from motion_web_bridge import (
     motor_config_rules,
 )
 
+#: 정지 이유 · 로그 「재생 정지 · 프로그램 재시작」 · H2
+RESTART_STOP_CAUSE = '프로그램 재시작'
+
 
 class MotorConfigService:
     def __init__(
@@ -799,8 +802,9 @@ class MotorConfigService:
         failures = []
         marker = None
         for label, call in (
-            ('최종 출력 정지', lambda: self.bridge.request_safety_stop(False)),
-            ('재생 정지', self.bridge.motion_run_stop),
+            # 정지 이유 · 로그 「재생 정지 · 프로그램 재시작」 · H2
+            ('최종 출력 정지', lambda: self.bridge.request_safety_stop(False, RESTART_STOP_CAUSE)),
+            ('재생 정지', lambda: self.bridge.motion_run_stop(RESTART_STOP_CAUSE)),
         ):
             try:
                 result = call()

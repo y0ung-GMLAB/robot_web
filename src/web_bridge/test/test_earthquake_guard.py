@@ -1,7 +1,7 @@
-"""지진 감시 · 수정 목록 H1 (humble 만 · 임시) · 사용자 2026-12-07
+"""정지 유지 · 지진 감시 · 매장 화면 STOP · 수정 목록 H1 · H3 (humble 만 · 임시) · 사용자 2026-12-07
 
-긴급 정지 → 대기(새 지진이면 연장 · 잠김이 풀리면 다시 잠금) → 알람 없으면 프로그램 재시작 →
-정지 전 서보 ON → 재생 문 열림 · 알람 · 실패는 사람 확인.
+긴급 정지 → 유지(새 지진 · 다시 STOP 이면 세운 쪽만 더함 · 잠김이 풀리면 다시 잠금) → **자동 재개 없음** →
+사람 RESUME(매장 화면 · 「지진 정지 해제」) → 프로그램 재시작 → 정지 전 서보 ON → 재생 문 열림 · 실패는 사람 확인.
 """
 
 import json
@@ -51,6 +51,7 @@ class Rig:
             for axis in range(3)
         ]
         self.stops = 0
+        self.causes = []
         self.restarts = 0
         self.servo_on_calls = []
         self.events = []
@@ -79,8 +80,9 @@ class Rig:
             sleep=lambda sec: None,
         )
 
-    def stop(self):
+    def stop(self, cause=''):
         self.stops += 1
+        self.causes.append(cause)
         self.safety = {'emergency_latched': True}
         for motor in self.motors:
             motor['servo_on'] = False
@@ -123,7 +125,7 @@ def test_distance_and_filter():
         feature('near-big', 4.5, 34.5, -118.0, NOW - 60),     # 56 km · M4.5 → 해당
         feature('near-small', 3.9, 34.1, -118.0, NOW - 60),   # 규모 미달
         feature('far-big', 6.0, 36.0, -118.0, NOW - 60),      # 222 km · 반경 밖
-        feature('old', 5.0, 34.1, -118.0, NOW - 31 * 60),     # 대기 시간보다 오래됨
+        feature('old', 5.0, 34.1, -118.0, NOW - 31 * 60),     # 유효 시간(30 분)보다 오래됨
         {'id': 'broken', 'properties': {'mag': None}, 'geometry': {}},
     ]}
     found = qualifying_events(feed, config, NOW)
@@ -155,14 +157,25 @@ def test_quake_latches_emergency_stop_and_blocks_starts(rig, monkeypatch):
     rig.tick()
     assert rig.stops == 1
     assert rig.phase() == PHASE_HOLDING
+    assert rig.guard.status()['sources'] == ['earthquake']
     state = json.loads((rig.root / STATE_FILE).read_text(encoding='utf-8'))
     assert state['restore'] == {'ac_servo': [0, 1], 'dynamixel': []}
-    # 대기 끝 = 정지(감지) + 30 분 · 발생 시각(2 분 전)이 아니다
-    assert state['until'] == pytest.approx(NOW + 1800)
     bridge = SimpleNamespace(earthquake_guard=rig.guard)
     monkeypatch.setattr(run_mode_gate, 'current_run_mode', lambda _bridge: 'schedule')
     assert '지진' in run_mode_gate.motion_command_block_reason(bridge)
     assert 'earthquake_stop' in rig.events
+    # 로그 「재생 정지 · 지진 M5.0 · …」 · H2
+    assert rig.causes[0].startswith('지진 M5.0 · ')
+
+
+def test_no_automatic_resume_only_a_person(rig):
+    """사용자 2026-12-07 · 「지진 API 는 STOP 만 · 재개는 사람 RESUME 만」 · H3"""
+    rig.quake()
+    rig.tick()
+    rig.tick(3 * 3600.0)
+    assert rig.phase() == PHASE_HOLDING
+    assert rig.restarts == 0
+    assert rig.guard.block_reason()
 
 
 def test_same_event_does_not_stop_twice(rig):
@@ -180,23 +193,23 @@ def test_relatches_when_the_latch_is_gone_during_the_hold(rig):
     assert rig.stops == 2
 
 
-def test_new_quake_extends_the_hold(rig):
+def test_new_quake_while_holding_stops_again_and_keeps_holding(rig):
     rig.quake('q1', minutes_ago=2)
     rig.tick()
-    first = rig.guard.status()['until']
     rig.quake('q2', minutes_ago=0)
     rig.tick(600.0)
-    # 새 지진을 감지한 시각(NOW + 600) + 30 분
-    assert rig.guard.status()['until'] == pytest.approx(NOW + 600 + 1800)
-    assert rig.guard.status()['until'] > first
-    assert 'earthquake_extend' in rig.events
+    assert rig.phase() == PHASE_HOLDING
+    assert rig.stops == 2
+    assert [event['id'] for event in rig.guard.status()['events']] == ['q1', 'q2']
+    assert 'earthquake_again' in rig.events
 
 
-def test_resume_after_hold_restarts_program_then_restores_servos(rig):
+def test_resume_restarts_program_then_restores_servos(rig):
     rig.quake()
     rig.tick()
-    rig.tick(1800.0)
+    rig.guard.resume()
     assert rig.phase() == PHASE_RESUMING
+    rig.tick(1.0)
     assert rig.restarts == 1
     rig.tick(5.0)   # 재시작 기다리는 중 · 다시 요청하지 않는다
     assert rig.restarts == 1
@@ -208,50 +221,60 @@ def test_resume_after_hold_restarts_program_then_restores_servos(rig):
     assert rig.servo_on_calls == [0, 1]
     assert rig.phase() == PHASE_IDLE
     assert rig.guard.block_reason() == ''
-    assert 'earthquake_resume' in rig.events
+    assert rig.guard.status()['sources'] == []
+    assert 'hold_resume' in rig.events
 
 
-def test_alarm_at_end_of_hold_needs_a_person(rig):
+def test_release_button_is_the_same_as_resume(rig):
     rig.quake()
     rig.tick()
-    rig.motors[2]['fault'] = True
-    rig.tick(1800.0)
-    assert rig.phase() == PHASE_NEEDS_CHECK
-    assert rig.restarts == 0
-    assert rig.guard.block_reason()
-    rig.guard.release()
+    assert rig.guard.release()['resumed'] is True
     assert rig.phase() == PHASE_RESUMING
+
+
+def test_failed_servo_on_needs_a_person_then_resume_retries(rig):
+    rig.quake()
+    rig.tick()
+    rig.guard.resume()
+    rig.safety = {'emergency_latched': False}
+    rig.servo_on = lambda axis: {'success': False, 'message': 'alarm'}
+    rig.guard = rig.make_guard()
     rig.tick(1.0)
-    assert rig.restarts == 1
+    assert rig.phase() == PHASE_NEEDS_CHECK
+    assert rig.guard.block_reason()
+    rig.guard.resume()
+    assert rig.phase() == PHASE_RESUMING
 
 
 def test_outside_operating_hours_servos_stay_off(tmp_path):
     rig = Rig(tmp_path, config=ON, window=False)
     rig.quake()
     rig.tick()
-    rig.tick(1800.0)
+    rig.guard.resume()
     rig.safety = {'emergency_latched': False}
     rig.tick(5.0)
     assert rig.servo_on_calls == []
     assert rig.phase() == PHASE_IDLE
 
 
-def test_quake_during_resume_goes_back_to_holding(rig):
+def test_quake_during_resume_goes_back_to_holding_and_stops(rig):
     rig.quake('q1')
     rig.tick()
-    rig.tick(1800.0)
+    rig.guard.resume()
     assert rig.phase() == PHASE_RESUMING
     rig.quake('q2', minutes_ago=0)
     rig.tick(30.0)
     assert rig.phase() == PHASE_HOLDING
+    assert rig.stops == 2
 
 
-def test_simulated_quake_uses_the_same_path_with_a_short_hold(rig):
-    rig.guard.simulate(120)
+def test_simulated_quake_holds_until_resume(rig):
+    rig.guard.simulate()
     assert rig.stops == 1 and rig.phase() == PHASE_HOLDING
+    assert rig.causes == ['지진 시험']
     assert rig.guard.status()['test'] is True
-    rig.tick(121.0)
-    assert rig.phase() == PHASE_RESUMING
+    rig.tick(3600.0)
+    assert rig.phase() == PHASE_HOLDING
 
 
 def test_unreadable_state_file_waits_for_a_person(tmp_path):
@@ -260,3 +283,77 @@ def test_unreadable_state_file_waits_for_a_person(tmp_path):
     path.write_text('{broken', encoding='utf-8')
     rig = Rig(tmp_path, config=ON)
     assert rig.phase() == PHASE_NEEDS_CHECK
+
+
+def test_old_h1_state_file_counts_as_an_earthquake_hold(tmp_path):
+    path = tmp_path / STATE_FILE
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({'phase': 'holding', 'until': NOW + 100, 'seen': ['q1'],
+                                'restore': {'ac_servo': [0], 'dynamixel': []}}), encoding='utf-8')
+    rig = Rig(tmp_path, config=ON)
+    assert rig.guard.status()['sources'] == ['earthquake']
+    rig.tick(3600.0)
+    assert rig.phase() == PHASE_HOLDING   # 옛 대기 끝 시각을 지나도 자동 재개 없음
+
+
+# ------------------------------------------------------------------ 매장 화면 STOP · RESUME (H3)
+
+
+def test_store_stop_holds_until_resume(rig):
+    rig.guard.store_stop()
+    assert rig.stops == 1
+    assert rig.causes == ['매장 화면 STOP']
+    assert rig.phase() == PHASE_HOLDING
+    assert rig.guard.status()['sources'] == ['store']
+    assert '매장 화면 STOP' in rig.guard.block_reason()
+    rig.tick(3600.0)
+    assert rig.phase() == PHASE_HOLDING
+    rig.guard.resume()
+    assert rig.phase() == PHASE_RESUMING
+
+
+def test_quake_after_store_stop_keeps_both_and_one_resume_releases_both(rig):
+    """STOP 뒤 지진 · 지진 대기 중 STOP · RESUME 하나가 둘 다 푼다 · 사용자 2026-12-07"""
+    rig.guard.store_stop()
+    rig.quake()
+    rig.tick()
+    assert rig.guard.status()['sources'] == ['store', 'earthquake']
+    assert '지진' in rig.guard.block_reason()
+    # 정지 전 서보는 처음 STOP 때 것 · 지진이 덮지 않는다
+    state = json.loads((rig.root / STATE_FILE).read_text(encoding='utf-8'))
+    assert state['restore'] == {'ac_servo': [0, 1], 'dynamixel': []}
+    rig.guard.resume()
+    rig.safety = {'emergency_latched': False}
+    rig.tick(1.0)
+    assert rig.phase() == PHASE_IDLE
+    assert rig.servo_on_calls == [0, 1]
+
+
+def test_store_stop_during_resume_stops_again(rig):
+    rig.guard.store_stop()
+    rig.guard.resume()
+    assert rig.phase() == PHASE_RESUMING
+    rig.guard.store_stop()
+    assert rig.phase() == PHASE_HOLDING
+    assert rig.stops == 2
+
+
+def test_resume_clears_a_plain_emergency_latch_and_turns_on_every_detected_motor(rig):
+    """기존 화면 「긴급 정지」 뒤 · 유지 상태 없음 · RESUME 이 같은 길로 · 정지 전 서보를 몰라 모두 켠다"""
+    rig.stop('「긴급 정지」 버튼')
+    result = rig.guard.resume()
+    assert result['resumed'] is True
+    assert rig.guard.status()['sources'] == ['latch']
+    rig.tick(1.0)
+    assert rig.restarts == 1
+    rig.safety = {'emergency_latched': False}
+    rig.tick(1.0)
+    assert rig.servo_on_calls == [0, 1, 2]
+    assert rig.phase() == PHASE_IDLE
+
+
+def test_resume_when_nothing_is_stopped_does_nothing(rig):
+    result = rig.guard.resume()
+    assert result['resumed'] is False
+    assert rig.phase() == PHASE_IDLE
+    assert rig.restarts == 0

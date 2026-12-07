@@ -60,9 +60,10 @@ def test_schedule_end_reason_reaches_the_runtime():
     bridge.motion_run_stop_after_cycle({'reason': 'schedule_end'})
     bridge.motion_run_stop_after_cycle({})
 
+    # 정지 이유 · 로그 「재생 정지 · 운영 종료」 · H2
     assert payloads == [
-        ('stop_after_cycle', {'reason': 'schedule_end'}),
-        ('stop_after_cycle', {}),
+        ('stop_after_cycle', {'reason': 'schedule_end', 'cause': '운영 종료'}),
+        ('stop_after_cycle', {'cause': '「이번 회차 후 정지」 버튼'}),
     ]
 
 
@@ -80,8 +81,8 @@ def test_group_wide_stop_reaches_the_runtime():
     bridge.motion_run_stop_after_cycle({'group_wide': False})
 
     assert payloads == [
-        ('stop_after_cycle', {'reason': 'schedule_end', 'group_wide': True}),
-        ('stop_after_cycle', {}),
+        ('stop_after_cycle', {'reason': 'schedule_end', 'group_wide': True, 'cause': '운영 종료'}),
+        ('stop_after_cycle', {'cause': '「이번 회차 후 정지」 버튼'}),
     ]
     assert end.begun == 1
 

@@ -23,8 +23,15 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from motion_common import store
+from motion_common import run_state, store
 from motion_common.values import optional_int
+
+#: 재생이 여기로 끝나면 「재생 정지 · 이유」 한 줄 · 정상 완료(`completed` 등)는 적지 않는다 · humble 만 · H2
+STOP_END_STATES = frozenset({'stopped', 'error'})
+#: 쉬는 상태지만 재생이 아직 쥐고 있다 · 초기 위치에서 대기 · 그룹 회차 사이(장벽) · 여기서 서도 한 줄
+_HOLDING_STATES = frozenset({'initialized', 'motion_completed'})
+#: 재생 관리자 오류 문구 머리 · 로그에는 뒤쪽 이유만
+_RUN_FAILURE_PREFIX = '모션 실행 실패: '
 
 
 def _event_log_paths(log_dir: Path) -> List[Path]:
@@ -77,6 +84,8 @@ class MotorEventLog:
         #: `append`가 락 안에서 `prune`을 다시 부른다 · 재진입 필요
         self._lock = threading.RLock()
         self._active_motor_errors: Dict[str, str] = {}
+        #: 지금 알람 중인 모터 · 축 → 「2번 모터 알람 0x1600 과부하」 · 이유 없이 오류로 선 재생의 이유 · H2
+        self._active_motor_error_text: Dict[str, str] = {}
         self._last_motion_run_state: Optional[str] = None
         #: 마지막으로 적은 앱솔루트 차단 문구 · '' = 막히지 않음 · None = 아직 모름 · 수정 목록 62
         self._last_minas_absolute_message: Optional[str] = None
@@ -89,6 +98,7 @@ class MotorEventLog:
         """프로젝트가 바뀌면 전이 판정 기준을 지운다."""
         with self._lock:
             self._active_motor_errors = {}
+            self._active_motor_error_text = {}
             self._last_motion_run_state = None
             self._last_minas_absolute_message = None
             self._stuck_mailboxes = {}
@@ -108,6 +118,7 @@ class MotorEventLog:
             return
 
         current_errors: Dict[str, str] = {}
+        current_texts: Dict[str, str] = {}
         new_events: List[Dict[str, Any]] = []
         with self._lock:
             previous_errors = dict(self._active_motor_errors)
@@ -132,6 +143,7 @@ class MotorEventLog:
                 signature = f'{error_hex}|{statusword & 0x0008}|{error_text}'
                 axis_key = str(axis)
                 current_errors[axis_key] = signature
+                current_texts[axis_key] = f'{axis}번 모터 알람 {error_hex} {error_text}'.strip()
                 if previous_errors.get(axis_key) == signature:
                     continue
 
@@ -156,6 +168,7 @@ class MotorEventLog:
                     },
                 })
             self._active_motor_errors = current_errors
+            self._active_motor_error_text = current_texts
 
         if new_events and joint_names is not None:
             try:
@@ -286,6 +299,23 @@ class MotorEventLog:
                 details=details,
             )
 
+        if state in STOP_END_STATES and (
+            previous_state in _HOLDING_STATES or run_state.is_running(previous_state)
+        ):
+            # 재생 · 초기 위치 이동 · 대기 중에 섰다 · 무엇이 세웠나 · 「원인」 글자 없이 · humble 만 · H2
+            cause = self._motion_stop_cause(status, state)
+            self.append(
+                category='motion',
+                event_type='motion_stopped',
+                target=target,
+                content=f'재생 정지 · {cause}',
+                details={
+                    **details,
+                    'stop_cause': cause,
+                    'message': str(status.get('message') or ''),
+                },
+            )
+
         if state == 'running' and previous_state != 'running':
             continuous = details['run_mode'] == 'continuous'
             motion_label = '연속 재생' if continuous else '1회 재생'
@@ -296,6 +326,24 @@ class MotorEventLog:
                 content=f'{motion_label} 시작 (매핑 {mapping_file})',
                 details=details,
             )
+
+    def _motion_stop_cause(self, status: Dict[str, Any], state: str) -> str:
+        """재생을 세운 쪽 · 보낸 쪽이 적은 이유(버튼 · 지진 · 그룹 · 운영 종료 · 모터 알람)가 먼저 ·
+        없으면 오류일 때 지금 알람 중인 모터 · 그다음 재생 관리자 문구 · H2"""
+        cause = ' '.join(str(status.get('stop_cause') or '').split())
+        if cause:
+            return cause
+        if state == 'error':
+            with self._lock:
+                alarms = [self._active_motor_error_text[key] for key in sorted(
+                    self._active_motor_error_text, key=lambda key: optional_int(key, 0) or 0,
+                )]
+            if alarms:
+                return ' · '.join(alarms)
+        message = ' '.join(str(status.get('message') or '').split())
+        if message.startswith(_RUN_FAILURE_PREFIX.strip()):
+            message = message[len(_RUN_FAILURE_PREFIX.strip()):].strip()
+        return message or ('오류' if state == 'error' else '정지')
 
     def append(
         self,
