@@ -124,11 +124,30 @@ function renderBar() {
 const FIT_MIN_PX = 12;
 const FIT_IDS = ['headline', 'line', 'hint'];
 
+/**
+ * 글이 칸을 넘나 · 실제 글 너비(소수점 픽셀)로 본다 · `scrollWidth` 는 정수로 반올림돼 0.4 px 넘쳐도 「맞음」이라
+ * 끝이 「…」 로 잘린 적이 있다(360 px 휴대폰 · 2026-12-10)
+ */
+function overflows(el) {
+  if (el.scrollWidth > el.clientWidth + 1) return true;
+  // 칸이 글에 맞춰 줄어드는 경우(가운데 정렬 글)도 있어 글 끝 = 칸 끝이면 맞음 · 넘친 글은 왼쪽부터 놓여 오른쪽으로 나간다
+  const right = el.getBoundingClientRect().right + 0.05;
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    range.selectNodeContents(node);
+    for (const rect of range.getClientRects()) {
+      if (rect.width > 0 && rect.right > right) return true;
+    }
+  }
+  return false;
+}
+
 function fit(el) {
   el.style.fontSize = '';
   if (!el.textContent || !el.clientWidth) return;
   let size = parseFloat(getComputedStyle(el).fontSize);
-  while (el.scrollWidth > el.clientWidth + 1 && size > FIT_MIN_PX) {
+  while (overflows(el) && size > FIT_MIN_PX) {
     size = Math.max(FIT_MIN_PX, size - 1);
     el.style.fontSize = `${size}px`;
   }

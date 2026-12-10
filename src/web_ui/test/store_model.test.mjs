@@ -77,6 +77,16 @@ test('STANDBY · 운영시간 밖은 그룹 기준 · 슬레이브(closed)는 �
   assert.equal(resumeInfoText([master, slave, manual], 'all'), 'Already running');
 });
 
+test('버튼 · STOP : RESUME = 3 : 1 · 위아래 · 낮은 가로 화면은 옆으로 너비 3 : 1 · 안내 줄 너비 = 버튼 너비', () => {
+  const css = readFileSync(new URL('../static/store/store.css', import.meta.url), 'utf8');
+  assert.match(css, /\.big \{\s+flex: 1 1 0;\s+min-height: 0;/);
+  assert.match(css, /\.big\.stop \{ flex-grow: 3; \}/);
+  assert.match(css, /\.big\.resume \{ flex-grow: 1; min-height: 44px; \}/);
+  assert.match(css, /\.buttons \{\s+flex: 0 1 var\(--btn-area\);\s+display: flex;\s+flex-direction: column;/);
+  assert.match(css, /max-height: 500px\) \{\s+\.buttons \{ flex-direction: row;/);
+  assert.match(css, /\.hint \{[^}]*width: var\(--btn-w\);/);
+});
+
 test('STANDBY 색 · 탭 밑줄 · 큰 글자 · 응답 없음 회색과 다름', () => {
   const css = readFileSync(new URL('../static/store/store.css', import.meta.url), 'utf8');
   assert.match(css, /--standby: #[0-9a-f]{6}/);
@@ -207,6 +217,9 @@ test('화면 · STOP · RESUME 두 버튼 · 영어 · 지진 글 없음 · 서�
     assert.match(block, /white-space: nowrap/, name);
   }
   assert.match(js, /const FIT_IDS = \['headline', 'line', 'hint'\]/);
+  // 실제 글 너비(소수점)로 넘침 판정 · scrollWidth 반올림으로 끝이 「…」 로 잘리지 않게
+  assert.match(js, /while \(overflows\(el\) && size > FIT_MIN_PX\)/);
+  assert.match(js, /range\.getClientRects\(\)/);
   assert.match(js, /addEventListener\('resize', fitAll\)/);
   // STOP 도 확인 창 먼저(사용자 2026-12-10)
   assert.match(js, /async function doStop\(\) \{\s+const target = selected;\s+if \(!\(await ask\('stop', target\)\)\) return;/);

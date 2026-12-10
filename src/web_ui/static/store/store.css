@@ -16,12 +16,13 @@
   --resume: #1f9d55;
   --resume-down: #15703c;
   --tabs-h: 72px;
-  /* 버튼 너비 · 사이 · 안내 줄이 STOP 왼쪽 끝에 맞추려고 같이 쓴다 */
-  --btn-w: min(36vw, 420px);
-  --btn-gap: clamp(40px, 7vw, 120px);
+  /* 버튼 너비 · 사이 · 두 버튼 합친 높이 · 안내 줄이 STOP 왼쪽 끝에 맞추려고 같이 쓴다 */
+  --btn-w: min(64vw, 720px);
+  --btn-gap: clamp(14px, 2.6vh, 28px);
+  --btn-area: min(58vh, 540px);
 }
 @media (orientation: portrait) {
-  :root { --btn-w: min(78vw, 420px); }
+  :root { --btn-w: min(80vw, 560px); }
 }
 
 * { box-sizing: border-box; }
@@ -151,7 +152,7 @@ body {
 .hint {
   flex: none;
   margin: 0 auto clamp(10px, 1.8vh, 18px);
-  width: calc(2 * var(--btn-w) + var(--btn-gap));
+  width: var(--btn-w);
   max-width: 100%;
   text-align: left;
   font-size: clamp(17px, 2.6vmin, 22px);
@@ -162,31 +163,27 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@media (orientation: portrait) {
-  .hint { width: var(--btn-w); }
-}
 /* 좁은 화면(휴대폰 세로) · 한 줄로는 12 px 에서도 넘침 · 두 문장을 두 줄로(문장 사이에서만) */
 @media (max-width: 600px) {
   .hint span { display: block; }
 }
 
-/* 버튼 · 크기 고정 · 사이 띄움 · 가로 화면 = 옆으로 · 세로 화면 = 위아래 · 아래 8 px = 버튼 그림자 */
+/* 버튼 · 위아래 · 높이 STOP 3 : RESUME 1(LA 2026-12-10 「스탑 3 · 재개 1」) · 두 버튼 합친 높이 = --btn-area ·
+   낮은 화면이면 같이 줄어든다(비율 그대로 · RESUME 최소 44 px) · 아래 8 px = 버튼 그림자 */
 .buttons {
-  flex: 0 1 auto;
+  flex: 0 1 var(--btn-area);
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: var(--btn-gap);
   padding: 0 24px 8px;
   min-height: 0;
 }
-@media (orientation: portrait) {
-  .buttons { flex-direction: column; gap: clamp(32px, 5vh, 64px); }
-}
 .big {
-  flex: none;
+  flex: 1 1 0;
+  min-height: 0;
   width: var(--btn-w);
-  height: min(38vh, 280px);
+  padding: 0;
   border: none;
   border-radius: 24px;
   color: #fff;
@@ -198,13 +195,13 @@ body {
   touch-action: manipulation;
   transition: transform 80ms ease;
 }
-@media (orientation: portrait) {
-  /* 낮은 세로 화면 · 남은 높이에 맞춰 줄어든다(안내 줄 · 상태 위로 넘치지 않게) */
-  .big { flex: 0 1 auto; height: min(24vh, 220px); min-height: 56px; }
-}
-/* 낮은 가로 화면(휴대폰 가로) · 버튼을 낮춰 한 화면에 */
+.big.stop { flex-grow: 3; }
+.big.resume { flex-grow: 1; min-height: 44px; }
+/* 낮은 가로 화면(휴대폰 가로) · 위아래 3 : 1 이면 RESUME 이 너무 낮다 · 옆으로 놓고 너비를 STOP 3 : RESUME 1 */
 @media (orientation: landscape) and (max-height: 500px) {
-  .big { height: 30vh; }
+  .buttons { flex-direction: row; align-items: stretch; align-self: center; width: calc(var(--btn-w) + 48px); max-width: 100%; }
+  .big { width: auto; font-size: clamp(18px, 6vh, 32px); }
+  .big.resume { min-height: 0; }
 }
 .stop { background: var(--stop); box-shadow: 0 8px 0 var(--stop-down); }
 .resume { background: var(--resume); box-shadow: 0 8px 0 var(--resume-down); }
