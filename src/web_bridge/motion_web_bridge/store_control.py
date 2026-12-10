@@ -67,12 +67,12 @@ STATE_EARTHQUAKE = 'earthquake'  # 지진 정지 유지
 STATE_STOPPED = 'stopped'        # STOP 유지
 STATE_ESTOP = 'estop'            # 긴급 정지 잠김(기존 화면 「긴급 정지」)
 STATE_ALARM = 'alarm'            # 모터 알람
-STATE_OFF = 'off'                # 운전 모드 끔
-STATE_MANUAL = 'manual'          # 운전 모드 수동
+STATE_OFF = 'off'                # 운전 모드 끔 · 화면 STANDBY(재생 중이면 RUNNING)
+STATE_MANUAL = 'manual'          # 운전 모드 수동 · 화면 STANDBY(재생 중이면 RUNNING)
 STATE_RUNNING = 'running'        # 재생 중(초기 위치 이동 포함)
 STATE_WAITING = 'waiting'        # 재개 뒤 첫 재생 전(다음 회차 대기) · H5
-STATE_CLOSED = 'closed'          # 운영시간 밖
-STATE_STANDBY = 'standby'        # 운영시간 안 · 다음 회차 대기
+STATE_CLOSED = 'closed'          # 운영시간 밖 · 화면 STANDBY(그룹 모두 밖일 때 · 슬레이브는 늘 밖으로 옴)
+STATE_STANDBY = 'standby'        # 운영시간 안 · 다음 회차 대기 · 화면은 RUNNING(이름 주의 · 화면 STANDBY 와 다름)
 STATE_UNREACHABLE = 'unreachable'
 
 _POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix='store-page')

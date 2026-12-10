@@ -9,6 +9,8 @@
   --warn: #f0b429;
   --bad: #ff4d4f;
   --idle: #8a909c;
+  /* STANDBY · 운영시간 밖 · 수동 · 끔 모드 · 응답 없음(회색)과 다른 색 */
+  --standby: #58a6ff;
   --stop: #d92d2f;
   --stop-down: #a81f21;
   --resume: #1f9d55;
@@ -84,6 +86,7 @@ body {
 .tab[data-tone="warn"] { border-bottom-color: var(--warn); }
 .tab[data-tone="bad"] { border-bottom-color: var(--bad); }
 .tab[data-tone="idle"] { border-bottom-color: var(--idle); }
+.tab[data-tone="standby"] { border-bottom-color: var(--standby); }
 
 /* 상태 · 한 단어 + 한 줄 + 막대 · 높이 고정(줄 · 막대가 없을 때도 자리는 그대로 · 글 높이만큼) */
 .status {
@@ -110,6 +113,7 @@ body {
 .status[data-tone="warn"] .headline { color: var(--warn); }
 .status[data-tone="bad"] .headline { color: var(--bad); }
 .status[data-tone="idle"] .headline { color: var(--idle); }
+.status[data-tone="standby"] .headline { color: var(--standby); }
 
 /* 한 줄 · 「Playing · On Schedule until 9:00 PM」 · 「Waiting for next cycle · starts at 3:15 PM」 */
 .line {

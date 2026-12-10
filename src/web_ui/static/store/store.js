@@ -4,7 +4,7 @@
 // STOP · RESUME 모두 확인 창 먼저(사용자 2026-12-10 「바로 정지 · 재개가 아니라 팝업」).
 // 화면 잠금 · 서버가 401 이면 비밀번호 칸만 보인다 · 한 번 맞히면 쿠키(400 일) · 잠긴 동안 상태를 묻지 않는다.
 import {
-  barRatio, confirmText, detail, failureText, resumeInfoText, summary, tabLabels, viewOf, VIEWS,
+  barRatio, confirmText, detail, failureText, resumeInfoText, summary, tabLabels, viewKeyIn, VIEWS,
 } from './store_model.js';
 
 const POLL_MS = 2000;
@@ -90,7 +90,7 @@ function renderTabs() {
     button.classList.toggle('active', active);
     button.setAttribute('aria-selected', String(active));
     const pc = rows.find((row) => row.pc_id === button.dataset.id);
-    button.dataset.tone = pc ? viewOf(pc.state).tone : '';
+    button.dataset.tone = pc ? VIEWS[viewKeyIn(pc, rows)].tone : '';
   }
 }
 
@@ -102,7 +102,8 @@ function currentFrame() {
   }
   if (!received) return { view: { label: 'CONNECTING', tone: 'idle' }, line: '', bar: null };
   const rows = shown(pcs);
-  const view = selected === 'all' ? summary(rows) : viewOf(rows.find((row) => row.pc_id === selected)?.state);
+  const pc = rows.find((row) => row.pc_id === selected);
+  const view = selected === 'all' ? summary(rows) : VIEWS[pc ? viewKeyIn(pc, rows) : 'offline'];
   const info = detail(rows, selected);
   return { view, line: info.text, bar: info.bar };
 }

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  barRatio, canResume, confirmText, detail, failureText, resumeInfoText, summary, tabLabels, untilText, viewOf,
+  barRatio, canResume, confirmText, detail, failureText, resumeInfoText, summary, tabLabels, untilText, viewKeyIn, viewOf,
 } from '../static/store/store_model.js';
 
-test('화면 글은 STOPPED · WAITING · RUNNING · 응답 없음만 따로', () => {
+test('화면 글은 STOPPED · WAITING · RUNNING · STANDBY · 응답 없음만 따로', () => {
   for (const state of ['check', 'alarm', 'estop', 'earthquake', 'stopped']) {
     assert.equal(viewOf(state).label, 'STOPPED', state);
     assert.equal(viewOf(state).tone, 'bad', state);
@@ -15,8 +15,13 @@ test('화면 글은 STOPPED · WAITING · RUNNING · 응답 없음만 따로', (
     assert.equal(viewOf(state).label, 'WAITING', state);
     assert.equal(viewOf(state).tone, 'warn', state);
   }
-  for (const state of ['running', 'standby', 'closed', 'manual', 'off']) {
+  // 서버 `standby` = 운영시간 안 · 회차 사이 → RUNNING · 운영시간 밖 · 수동 · 끔 → STANDBY
+  for (const state of ['running', 'standby']) {
     assert.equal(viewOf(state).label, 'RUNNING', state);
+  }
+  for (const state of ['closed', 'manual', 'off']) {
+    assert.equal(viewOf(state).label, 'STANDBY', state);
+    assert.equal(viewOf(state).tone, 'standby', state);
   }
   assert.equal(viewOf('unreachable').label, 'NO CONNECTION');
   assert.equal(viewOf(undefined).label, 'NO CONNECTION');
@@ -39,6 +44,46 @@ test('전체 탭 · 한 대라도 STOPPED 면 STOPPED · 다음 응답 없음 ·
   assert.equal(summary([...running, { pc_id: 'floating4', state: 'waiting' }]).label, 'WAITING');
   assert.equal(summary([{ pc_id: 'floating2', state: 'resuming' }, { pc_id: 'floating3', state: 'unreachable' }]).label,
     'NO CONNECTION');
+});
+
+test('STANDBY · 운영시간 밖은 그룹 기준 · 슬레이브(closed)는 마스터가 운영시간 안이면 RUNNING · 수동 · 끔은 재생 중이면 RUNNING', () => {
+  const master = { pc_id: 'floating2', state: 'standby', run_state: 'idle', window_open: true,
+    operating_until: 1700000000, operating_until_text: '9:00 PM' };
+  const slave = { pc_id: 'floating3', state: 'closed', run_state: 'idle', window_open: false };
+  // 운영시간 안 · 회차 사이 · 모두 RUNNING
+  assert.equal(viewKeyIn(slave, [master, slave]), 'running');
+  assert.equal(summary([master, slave]).label, 'RUNNING');
+  assert.deepEqual(detail([master, slave], 'floating3'), { text: 'On Schedule until 9:00 PM', bar: null });
+  // 운영시간 밖 · 모두 closed → STANDBY · Off Schedule
+  const night = [{ ...master, state: 'closed', window_open: false, operating_until: 0, operating_until_text: '' }, slave];
+  assert.equal(summary(night).label, 'STANDBY');
+  assert.deepEqual(detail(night, 'all'), { text: 'Off Schedule', bar: null });
+  assert.deepEqual(detail(night, 'floating3'), { text: 'Off Schedule', bar: null });
+  // 수동 · 끔 모드 · 재생 안 하면 STANDBY · 그 말 · 재생 · 초기 위치 이동 중이면 RUNNING
+  const manual = { pc_id: 'floating4', state: 'manual', run_state: 'idle', window_open: true };
+  assert.equal(viewKeyIn(manual, [master, slave, manual]), 'standby');
+  assert.deepEqual(detail([master, slave, manual], 'floating4'), { text: 'Manual Mode', bar: null });
+  assert.equal(viewKeyIn({ ...manual, run_state: 'running' }, [manual]), 'running');
+  assert.equal(viewKeyIn({ ...manual, run_state: 'initializing' }, [manual]), 'running');
+  assert.equal(detail([{ pc_id: 'floating2', state: 'off' }], 'all').text, 'Off Mode');
+  assert.equal(summary([{ pc_id: 'floating2', state: 'off' }]).label, 'STANDBY');
+  // 섞이면 · 한 대라도 RUNNING 이면 RUNNING · STOPPED · WAITING 이 먼저
+  assert.equal(summary([master, slave, manual]).label, 'RUNNING');
+  assert.equal(summary([...night, { pc_id: 'floating4', state: 'stopped' }]).label, 'STOPPED');
+  assert.equal(summary([...night, { pc_id: 'floating4', state: 'waiting' }]).label, 'WAITING');
+  // RESUME · STANDBY 뿐이면 「Nothing to resume」 · 섞여 RUNNING 이면 「Already running」
+  assert.equal(resumeInfoText(night, 'all'), 'Nothing to resume');
+  assert.equal(resumeInfoText([master, slave, manual], 'floating4'), 'Nothing to resume');
+  assert.equal(resumeInfoText([master, slave, manual], 'all'), 'Already running');
+});
+
+test('STANDBY 색 · 탭 밑줄 · 큰 글자 · 응답 없음 회색과 다름', () => {
+  const css = readFileSync(new URL('../static/store/store.css', import.meta.url), 'utf8');
+  assert.match(css, /--standby: #[0-9a-f]{6}/);
+  assert.match(css, /\.tab\[data-tone="standby"\] \{ border-bottom-color: var\(--standby\); \}/);
+  assert.match(css, /\.status\[data-tone="standby"\] \.headline \{ color: var\(--standby\); \}/);
+  const js = readFileSync(new URL('../static/store/store.js', import.meta.url), 'utf8');
+  assert.match(js, /VIEWS\[viewKeyIn\(pc, rows\)\]\.tone/);
 });
 
 const play = (pcId, elapsed, duration, extra = {}) => ({
