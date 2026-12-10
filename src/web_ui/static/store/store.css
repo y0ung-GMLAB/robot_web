@@ -1,4 +1,5 @@
-/* 매장 화면 · 버튼 두 개 · 상태 한 단어 · 어두운 바탕 · 레이아웃 고정(글이 바뀌어도 크기 그대로) · humble 만(임시) · 수정 목록 H3 */
+/* 매장 화면 · 버튼 두 개 · 상태 한 단어 + 한 줄 + 녹색 막대 · 어두운 바탕 · 레이아웃 고정(글이 바뀌어도 크기 그대로) ·
+   humble 만(임시) · 수정 목록 H3 · H5 */
 :root {
   --bg: #101114;
   --panel: #1b1d22;
@@ -13,7 +14,12 @@
   --resume: #1f9d55;
   --resume-down: #15703c;
   --tabs-h: 72px;
-  --status-h: clamp(110px, 22vh, 200px);
+  /* 버튼 너비 · 사이 · 안내 줄이 STOP 왼쪽 끝에 맞추려고 같이 쓴다 */
+  --btn-w: min(36vw, 420px);
+  --btn-gap: clamp(40px, 7vw, 120px);
+}
+@media (orientation: portrait) {
+  :root { --btn-w: min(78vw, 420px); }
 }
 
 * { box-sizing: border-box; }
@@ -32,9 +38,21 @@ html, body {
 
 body {
   display: grid;
-  grid-template-rows: var(--tabs-h) var(--status-h) 1fr;
+  grid-template-rows: var(--tabs-h) minmax(0, 1fr);
   height: 100dvh;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* 탭 아래 · 상태 · 안내 줄 · 버튼을 한 묶음으로 세로 가운데 · 화면 크기가 달라도 사이 간격은 같다(사용자 2026-12-10
+   「STOPPED 와 안내 줄이 멀다 · 너무 가깝다」) · 남는 높이는 위아래로 나눈다 */
+.stage {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  justify-content: safe center;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: clamp(8px, 2vh, 24px);
 }
 
 /* 탭 · 같은 너비 · 높이 고정 */
@@ -67,32 +85,95 @@ body {
 .tab[data-tone="bad"] { border-bottom-color: var(--bad); }
 .tab[data-tone="idle"] { border-bottom-color: var(--idle); }
 
-/* 상태 · 한 단어 · 높이 고정 */
+/* 상태 · 한 단어 + 한 줄 + 막대 · 높이 고정(줄 · 막대가 없을 때도 자리는 그대로 · 글 높이만큼) */
 .status {
+  flex: none;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
+  gap: clamp(6px, 1.4vh, 14px);
   padding: 0 20px;
+  /* 막대와 안내 줄 사이 */
+  margin-bottom: clamp(20px, 4vh, 40px);
   overflow: hidden;
 }
+/* 한 줄 글(상태 · 한 줄 · 안내 · 확인 창) · 줄바꿈 없음 · 넘치면 store.js `fit` 이 글자를 줄인다(사용자 2026-12-10) */
 .headline {
+  max-width: 100%;
   font-size: clamp(44px, 10vmin, 110px);
   font-weight: 900;
   letter-spacing: 0.06em;
   white-space: nowrap;
+  overflow: hidden;
 }
 .status[data-tone="ok"] .headline { color: var(--ok); }
 .status[data-tone="warn"] .headline { color: var(--warn); }
 .status[data-tone="bad"] .headline { color: var(--bad); }
 .status[data-tone="idle"] .headline { color: var(--idle); }
 
-/* 버튼 · 크기 고정 · 사이 띄움 · 가로 화면 = 옆으로 · 세로 화면 = 위아래 */
+/* 한 줄 · 「Playing · On Schedule until 9:00 PM」 · 「Waiting for next cycle · starts at 3:15 PM」 */
+.line {
+  height: 1.3em;
+  line-height: 1.3;
+  max-width: 100%;
+  font-size: clamp(20px, 3.6vmin, 34px);
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 녹색 막대 · 재생 중인 애니메이션 진행 · 재생 중이 아니면 자리만 */
+.bar {
+  width: min(72vw, 640px);
+  height: 12px;
+  border-radius: 6px;
+  background: #2a2e36;
+  overflow: hidden;
+  visibility: hidden;
+}
+.bar[data-on="yes"] { visibility: visible; }
+.bar-fill {
+  height: 100%;
+  width: 0;
+  border-radius: 6px;
+  background: var(--ok);
+}
+
+/* 버튼 바로 위 안내 한 줄 · 누른 뒤 확인 창에서 한 번 더(사용자 2026-12-10) */
+/* 왼쪽 끝 = STOP 상자 왼쪽 끝(사용자 2026-12-10) · 너비 = 버튼 묶음 너비 · 가운데 놓고 글은 왼쪽 맞춤 */
+.hint {
+  flex: none;
+  margin: 0 auto clamp(10px, 1.8vh, 18px);
+  width: calc(2 * var(--btn-w) + var(--btn-gap));
+  max-width: 100%;
+  text-align: left;
+  font-size: clamp(17px, 2.6vmin, 22px);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (orientation: portrait) {
+  .hint { width: var(--btn-w); }
+}
+/* 좁은 화면(휴대폰 세로) · 한 줄로는 12 px 에서도 넘침 · 두 문장을 두 줄로(문장 사이에서만) */
+@media (max-width: 600px) {
+  .hint span { display: block; }
+}
+
+/* 버튼 · 크기 고정 · 사이 띄움 · 가로 화면 = 옆으로 · 세로 화면 = 위아래 · 아래 8 px = 버튼 그림자 */
 .buttons {
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(40px, 7vw, 120px);
-  padding: 8px 24px 40px;
+  gap: var(--btn-gap);
+  padding: 0 24px 8px;
   min-height: 0;
 }
 @media (orientation: portrait) {
@@ -100,7 +181,7 @@ body {
 }
 .big {
   flex: none;
-  width: min(36vw, 420px);
+  width: var(--btn-w);
   height: min(38vh, 280px);
   border: none;
   border-radius: 24px;
@@ -114,11 +195,29 @@ body {
   transition: transform 80ms ease;
 }
 @media (orientation: portrait) {
-  .big { width: min(78vw, 420px); height: min(24vh, 220px); }
+  /* 낮은 세로 화면 · 남은 높이에 맞춰 줄어든다(안내 줄 · 상태 위로 넘치지 않게) */
+  .big { flex: 0 1 auto; height: min(24vh, 220px); min-height: 56px; }
+}
+/* 낮은 가로 화면(휴대폰 가로) · 버튼을 낮춰 한 화면에 */
+@media (orientation: landscape) and (max-height: 500px) {
+  .big { height: 30vh; }
 }
 .stop { background: var(--stop); box-shadow: 0 8px 0 var(--stop-down); }
 .resume { background: var(--resume); box-shadow: 0 8px 0 var(--resume-down); }
 .big:active, .big.pressed { transform: translateY(5px); box-shadow: 0 3px 0 rgba(0, 0, 0, 0.4); }
+
+/* 날짜 · 탭 바로 아래 오른쪽 · 로봇 PC 시간대 · 「2026-12-10」(사용자 2026-12-10) */
+.date {
+  position: fixed;
+  right: calc(20px + env(safe-area-inset-right));
+  top: calc(var(--tabs-h) + 2px + env(safe-area-inset-top));
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 
 /* 알림 · 겹쳐 띄움 */
 .toast {
@@ -140,36 +239,67 @@ body {
 .toast[data-tone="bad"] { border-color: var(--bad); }
 .toast.show { opacity: 1; }
 
-/* RESUME 확인 창 */
+/* 확인 창 · STOP · RESUME 같은 모양 · 글 한 줄 + 버튼 Cancel(회색 상자) · STOP / RESUME(큰 버튼과 같은 색) */
 .dialog {
   border: none;
-  border-radius: 20px;
-  padding: 28px;
-  width: min(92vw, 520px);
+  border-radius: 22px;
+  padding: 32px 28px 28px;
+  width: min(92vw, 680px);
   background: var(--panel);
   color: var(--text);
 }
-.dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
-.dialog h2 { margin: 0 0 12px; font-size: 28px; }
-.dialog p { margin: 0 0 20px; font-size: 18px; line-height: 1.4; color: var(--muted); }
-.dialog-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
-.dialog-buttons button {
-  height: 64px;
-  border: none;
-  border-radius: 14px;
-  font-size: 22px;
+.dialog::backdrop { background: rgba(0, 0, 0, 0.72); }
+.dialog-text {
+  margin: 0;
+  font-size: clamp(24px, 4.2vmin, 32px);
   font-weight: 800;
-  color: #fff;
+  line-height: 1.3;
+  margin-bottom: 28px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.dialog-buttons .secondary { background: #3a3f49; }
-.dialog-buttons .primary { background: var(--resume); }
+.dialog-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.dialog-buttons button {
+  height: 76px;
+  border: none;
+  border-radius: 16px;
+  font-family: inherit;
+  font-size: 26px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 80ms ease;
+}
+.dialog-buttons .cancel {
+  background: #d6d9de;
+  color: #1b1d22;
+  font-weight: 700;
+  box-shadow: 0 6px 0 #9ea3ab;
+}
+.dialog-buttons .confirm {
+  color: #fff;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}
+.dialog-buttons .confirm.stop { background: var(--stop); box-shadow: 0 6px 0 var(--stop-down); }
+.dialog-buttons .confirm.resume { background: var(--resume); box-shadow: 0 6px 0 var(--resume-down); }
+/* 알림 창(RESUME 할 일 없음) · OK 하나 · 회색 상자 */
+.dialog[data-single="yes"] .dialog-buttons { grid-template-columns: 1fr; }
+.dialog-buttons button[hidden] { display: none; }
+.dialog-buttons .confirm.info { background: #d6d9de; color: #1b1d22; box-shadow: 0 6px 0 #9ea3ab; }
+.dialog-buttons button:active { transform: translateY(4px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.4); }
 
 /* 화면 잠금 · 비밀번호 넣기 전에는 이것만(탭 · 상태 · 버튼은 자리만 두고 안 보임) */
 body[data-auth="unknown"] .tabs,
 body[data-auth="unknown"] .buttons,
 body[data-auth="locked"] .tabs,
 body[data-auth="locked"] .status,
-body[data-auth="locked"] .buttons { visibility: hidden; }
+body[data-auth="locked"] .buttons,
+body[data-auth="unknown"] .date,
+body[data-auth="locked"] .date,
+body[data-auth="unknown"] .hint,
+body[data-auth="locked"] .hint { visibility: hidden; }
 .lock {
   position: fixed;
   inset: 0;

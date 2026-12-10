@@ -6,6 +6,7 @@ STOP = 긴급 정지 + 유지 · RESUME = 유지 해제 → 프로그램 재시�
 
 import json
 import urllib.error
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,6 +22,8 @@ from motion_web_bridge.store_control import (
     PasswordError,
     StoreControl,
     classify,
+    clock_text,
+    date_text,
     token_for,
 )
 
@@ -33,9 +36,10 @@ class FakeGuard:
         self.phase = 'idle'
         self.sources = []
         self.calls = []
+        self.resumed_at = 0.0
 
     def status(self):
-        return {'phase': self.phase, 'sources': list(self.sources), 'events': []}
+        return {'phase': self.phase, 'sources': list(self.sources), 'events': [], 'resumed_at': self.resumed_at}
 
     def store_stop(self, cause='매장 화면 STOP'):
         self.calls.append('stop')
@@ -62,6 +66,8 @@ class Rig:
         self.down = set()
         self.sleeps = []
         self.schedule_resumes = 0
+        self.run = {'state': 'running'}
+        self.until = 0.0
         self.network = [{'pc_id': 'floating3', 'display_name': 'floating3', 'role': 'robot', 'is_local': True,
                          'web_url': 'http://10.0.0.3:8000', 'online': True}]
         for pc_id in peers:
@@ -79,10 +85,11 @@ class Rig:
             network_pcs=lambda: [dict(row) for row in self.network],
             safety_status=lambda: {'emergency_latched': self.guard.phase == 'holding'},
             motors=lambda: [],
-            run_status=lambda: {'state': 'running'},
+            run_status=lambda: dict(self.run),
             run_mode=lambda: 'schedule',
             window_open=lambda: True,
             next_cycle_unix=lambda: NOW + 600,
+            operating_until=lambda: self.until,
             schedule_resume=self.schedule_resume,
             http=self.http,
             clock=lambda: self.now,
@@ -130,6 +137,12 @@ def test_one_state_per_pc_most_urgent_first():
     assert classify({**base, 'hold_phase': 'holding', 'sources': ['store', 'earthquake']}) == 'earthquake'
     assert classify({**base, 'hold_phase': 'resuming', 'emergency_latched': True}) == 'resuming'
     assert classify({**base, 'hold_phase': 'needs_check'}) == 'check'
+    # 재개 뒤 첫 재생 전 · WAITING · 재생이 시작되면 RUNNING · 수동 · 끔 · 재개 중이 먼저 · H5
+    assert classify({**base, 'resume_waiting': True}) == 'waiting'
+    assert classify({**base, 'resume_waiting': True, 'window_open': False}) == 'waiting'
+    assert classify({**base, 'resume_waiting': True, 'playing': True}) == 'running'
+    assert classify({**base, 'resume_waiting': True, 'run_mode': 'manual'}) == 'manual'
+    assert classify({**base, 'resume_waiting': True, 'hold_phase': 'resuming'}) == 'resuming'
 
 
 def test_robot_list_is_this_pc_and_robot_peers_in_number_order(rig):
@@ -256,6 +269,48 @@ def test_status_lists_every_robot_and_marks_the_silent_one(rig):
     assert rows['floating3']['state'] == 'running'
     assert rows['floating3']['next_cycle_unix'] == NOW + 600
     assert status['password_required'] is False
+
+
+def test_time_and_date_text_in_this_pc_timezone():
+    """매장 화면 「until 9:05 PM」 · 「starts at 12:07 AM」 · 날짜 「2026-12-10」 · H5"""
+    assert clock_text(datetime(2026, 12, 10, 21, 5).timestamp()) == '9:05 PM'
+    assert clock_text(datetime(2026, 12, 10, 0, 7).timestamp()) == '12:07 AM'
+    assert clock_text(datetime(2026, 12, 10, 12, 0).timestamp()) == '12:00 PM'
+    assert clock_text(0) == ''
+    assert date_text(datetime(2026, 12, 10, 23, 59).timestamp()) == '2026-12-10'
+
+
+def test_local_view_carries_playback_schedule_and_waiting(rig):
+    """한 줄 「Playing · On Schedule until 9:00 PM」 · 막대 · WAITING 에 쓰는 칸 · H5"""
+    rig.until = datetime(2026, 12, 10, 21, 0).timestamp()
+    rig.run = {'state': 'running', 'progress': {'elapsed_sec': 30.0, 'duration_sec': 900.0}}
+    view = rig.store.local_view()
+    assert view['state'] == 'running'
+    assert view['run_state'] == 'running'
+    assert view['progress'] == {'elapsed_sec': 30.0, 'duration_sec': 900.0}
+    assert view['operating_until_text'] == '9:00 PM'
+    assert view['next_cycle_text'] == clock_text(NOW + 600)
+    assert view['resume_waiting'] is False
+    # 초기 위치 이동 · 막대 없음
+    rig.run = {'state': 'initializing', 'progress': {'elapsed_sec': 1.0, 'duration_sec': 900.0}}
+    view = rig.store.local_view()
+    assert (view['state'], view['run_state'], view['progress']) == ('running', 'initializing', None)
+    # 재개를 마치고 첫 재생 전
+    rig.run = {'state': 'idle'}
+    rig.guard.resumed_at = NOW - 5
+    view = rig.store.local_view()
+    assert view['state'] == 'waiting'
+    assert view['resume_waiting'] is True
+    # 운영시간 밖 · 지난 다음 회차 시각은 빈 글
+    rig.until = 0.0
+    rig.now = NOW + 601
+    view = rig.store.local_view()
+    assert view['operating_until_text'] == ''
+    assert view['next_cycle_text'] == ''
+
+
+def test_status_all_has_the_date(rig):
+    assert rig.store.status_all()['date_text'] == date_text(NOW)
 
 
 # ------------------------------------------------------------------ 길

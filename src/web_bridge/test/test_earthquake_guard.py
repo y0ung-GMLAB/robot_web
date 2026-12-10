@@ -57,6 +57,7 @@ class Rig:
         self.events = []
         self.run_mode = run_mode
         self.window = window
+        self.playing = False
         if config is not None:
             path = root / 'config' / 'earthquake_guard.local.json'
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -74,6 +75,7 @@ class Rig:
             restart_program=self.restart,
             run_mode=lambda: self.run_mode,
             window_open=lambda: self.window,
+            playing=lambda: self.playing,
             record_event=lambda kind, text, details: self.events.append(kind),
             fetch=lambda url: self.feed,
             clock=lambda: self.now,
@@ -357,3 +359,72 @@ def test_resume_when_nothing_is_stopped_does_nothing(rig):
     assert result['resumed'] is False
     assert rig.phase() == PHASE_IDLE
     assert rig.restarts == 0
+
+
+def _resume_to_idle(rig):
+    """STOP → RESUME → 재시작 → 서보 ON → 유지 끝"""
+    rig.guard.store_stop()
+    rig.guard.resume()
+    rig.tick(1.0)
+    rig.safety = {'emergency_latched': False}
+    rig.guard = rig.make_guard()
+    rig.tick(5.0)
+    assert rig.phase() == PHASE_IDLE
+
+
+def test_after_resume_waits_for_the_first_cycle_even_across_a_restart(rig):
+    """매장 화면 WAITING · 재개를 마친 뒤 첫 재생(초기 위치 이동 포함) 전까지 · H5"""
+    _resume_to_idle(rig)
+    resumed = rig.guard.status()['resumed_at']
+    assert resumed == rig.now
+    rig.tick(30.0)
+    assert rig.guard.status()['resumed_at'] == resumed, '재생 전에는 그대로'
+    rig.guard = rig.make_guard()   # 웹 재시작 · 파일에서 이어 간다
+    assert rig.guard.status()['resumed_at'] == resumed
+    rig.playing = True
+    rig.tick(1.0)
+    assert rig.guard.status()['resumed_at'] == 0.0
+    rig.guard = rig.make_guard()
+    assert rig.guard.status()['resumed_at'] == 0.0, '파일에서도 지움'
+
+
+def test_a_new_stop_drops_the_waiting_mark(rig):
+    _resume_to_idle(rig)
+    assert rig.guard.status()['resumed_at'] > 0
+    rig.guard.store_stop()
+    assert rig.guard.status()['resumed_at'] == 0.0
+    state = json.loads((rig.root / STATE_FILE).read_text(encoding='utf-8'))
+    assert 'resumed_at' not in state
+
+
+def test_no_waiting_mark_without_a_resume(rig):
+    rig.tick(10.0)
+    assert rig.guard.status()['resumed_at'] == 0.0
+
+
+def test_many_stops_need_one_resume_and_never_stop_again_afterwards(rig):
+    """STOP 을 여러 번 눌러도 쌓이지 않는다 · RESUME 한 번이면 풀리고 · 그 뒤 다시 서지 않는다(사용자 2026-12-10)"""
+    for _ in range(3):
+        rig.guard.store_stop()
+        rig.tick(1.0)
+    assert rig.stops == 3, '누를 때마다 긴급 정지는 다시 보낸다'
+    assert rig.guard.status()['sources'] == ['store'], '세운 쪽은 하나'
+    state = json.loads((rig.root / STATE_FILE).read_text(encoding='utf-8'))
+    assert state['restore']['ac_servo'] == [0, 1], '두 번째 STOP 이 「켜져 있던 서보」 를 지우지 않는다'
+    _resume_to_idle_after_stop(rig)
+    assert rig.servo_on_calls == [0, 1]
+    stops = rig.stops
+    rig.tick(3600.0)
+    rig.guard = rig.make_guard()   # 재시작해도
+    rig.tick(3600.0)
+    assert rig.phase() == PHASE_IDLE
+    assert rig.stops == stops, 'RESUME 뒤 다시 서지 않는다'
+
+
+def _resume_to_idle_after_stop(rig):
+    rig.guard.resume()
+    rig.tick(1.0)
+    rig.safety = {'emergency_latched': False}
+    rig.guard = rig.make_guard()
+    rig.tick(5.0)
+    assert rig.phase() == PHASE_IDLE

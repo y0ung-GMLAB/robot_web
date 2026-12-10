@@ -20,24 +20,33 @@
 
   <nav id="tabs" class="tabs" role="tablist" aria-label="Robots"></nav>
 
+  <div class="stage">
   <section id="status" class="status" data-tone="idle" aria-live="polite">
     <div id="headline" class="headline">CONNECTING</div>
+    <div id="line" class="line"></div>
+    <div id="bar" class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-on="no">
+      <div id="bar-fill" class="bar-fill"></div>
+    </div>
   </section>
+
+  <p id="hint" class="hint"><span>The buttons below ask twice.</span> <span>Make sure to confirm in the pop-up window.</span></p>
 
   <main class="buttons">
     <button id="stop" type="button" class="big stop">STOP</button>
     <button id="resume" type="button" class="big resume">RESUME</button>
   </main>
+  </div>
+
+  <div id="date" class="date"></div>
 
   <div id="toast" class="toast" role="status" data-tone="ok"></div>
 
   <dialog id="confirm" class="dialog">
     <form method="dialog">
-      <h2 id="confirm-title">Resume all robots?</h2>
-      <p>Robots restart and move to the start position.<br>Make sure nobody is touching the robots.</p>
+      <p id="confirm-text" class="dialog-text">Stop all Floating Heads</p>
       <div class="dialog-buttons">
-        <button value="no" type="submit" class="secondary">Cancel</button>
-        <button value="yes" type="submit" class="primary">RESUME</button>
+        <button id="confirm-cancel" value="no" type="submit" class="cancel">Cancel</button>
+        <button id="confirm-ok" value="yes" type="submit" class="confirm stop">STOP</button>
       </div>
     </form>
   </dialog>

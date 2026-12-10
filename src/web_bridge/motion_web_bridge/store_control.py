@@ -17,6 +17,9 @@ PC 별 탭 · 그 밖의 버튼 없음 · 화면 글은 영어(매장 직원용)
 - 비밀번호는 이 화면 잠금만(사용자 2026-12-08 「로봇 PC 들은 비밀번호 필요 없어 · 저 페이지만」) · PC 끼리
   부르는 길(`/api/store/local/*`)은 상태 · STOP · RESUME 모두 비밀번호 없이 · 기존 화면(`/v2`) · 다른 API 도
   그대로 열려 있다
+- H5(사용자 2026-12-10) · PC 한 줄에 화면 한 줄 상태 재료(`run_state` · `progress` · 운영 끝 · 다음 회차 시각 글)와
+  WAITING(`resume_waiting` = 재개를 마치고 첫 재생 전 · `earthquake_guard` 의 `resumed_at`) · 시각 · 날짜 글은 이 PC
+  시간대로 서버가 만든다 · 확인 창 · 한 줄 글은 화면(`store_model.js`)
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
@@ -66,6 +70,7 @@ STATE_ALARM = 'alarm'            # 모터 알람
 STATE_OFF = 'off'                # 운전 모드 끔
 STATE_MANUAL = 'manual'          # 운전 모드 수동
 STATE_RUNNING = 'running'        # 재생 중(초기 위치 이동 포함)
+STATE_WAITING = 'waiting'        # 재개 뒤 첫 재생 전(다음 회차 대기) · H5
 STATE_CLOSED = 'closed'          # 운영시간 밖
 STATE_STANDBY = 'standby'        # 운영시간 안 · 다음 회차 대기
 STATE_UNREACHABLE = 'unreachable'
@@ -83,7 +88,8 @@ def token_for(password: str) -> str:
 
 
 def classify(view: Mapping[str, Any]) -> str:
-    """한 PC 상태 하나 · 위가 먼저(재개 실패 > 재개 중 > 지진 > STOP > 잠김 > 알람 > 모드 > 재생 > 운영시간)"""
+    """한 PC 상태 하나 · 위가 먼저(재개 실패 > 재개 중 > 지진 > STOP > 잠김 > 알람 > 모드 > 재생 > 재개 뒤 대기 >
+    운영시간)"""
     phase = str(view.get('hold_phase') or 'idle')
     if phase == 'needs_check':
         return STATE_CHECK
@@ -102,9 +108,45 @@ def classify(view: Mapping[str, Any]) -> str:
         return STATE_MANUAL
     if view.get('playing'):
         return STATE_RUNNING
+    if view.get('resume_waiting'):
+        return STATE_WAITING
     if not view.get('window_open'):
         return STATE_CLOSED
     return STATE_STANDBY
+
+
+def clock_text(unix: float) -> str:
+    """시각 글 · 이 PC 시간대 · 「9:00 PM」 · 0 = 빈 글 · 매장 화면 「until 9:00 PM」 · H5"""
+    if not unix or unix <= 0:
+        return ''
+    try:
+        moment = datetime.fromtimestamp(float(unix)).astimezone()
+    except (OverflowError, OSError, ValueError):
+        return ''
+    return f"{moment.hour % 12 or 12}:{moment.minute:02d} {'AM' if moment.hour < 12 else 'PM'}"
+
+
+def date_text(unix: float) -> str:
+    """날짜 글 · 이 PC 시간대 · 「2026-12-10」 · 매장 화면 구석 · H5"""
+    try:
+        return datetime.fromtimestamp(float(unix)).astimezone().strftime('%Y-%m-%d')
+    except (OverflowError, OSError, ValueError):
+        return ''
+
+
+def _progress(run: Mapping[str, Any]) -> Optional[Dict[str, float]]:
+    """재생 진행 · 모션이 실제로 재생되는 동안만(초기 위치 이동 · 대기 중은 없음) · 녹색 막대 · H5"""
+    if not run_state.is_moving(str(run.get('state') or '')):
+        return None
+    progress = run.get('progress') if isinstance(run.get('progress'), Mapping) else {}
+    try:
+        elapsed = float(progress.get('elapsed_sec') or 0.0)
+        duration = float(progress.get('duration_sec') or 0.0)
+    except (TypeError, ValueError):
+        return None
+    if duration <= 0:
+        return None
+    return {'elapsed_sec': max(0.0, min(elapsed, duration)), 'duration_sec': duration}
 
 
 def _natural(text: str) -> List[Any]:
@@ -142,6 +184,7 @@ class StoreControl:
         window_open: Callable[[], bool],
         next_cycle_unix: Callable[[], float],
         schedule_resume: Callable[[], Mapping[str, Any]],
+        operating_until: Callable[[], float] = lambda: 0.0,
         http: Callable[..., Dict[str, Any]] = _http,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
@@ -156,6 +199,7 @@ class StoreControl:
         self._window_open = window_open
         self._next_cycle_unix = next_cycle_unix
         self._schedule_resume = schedule_resume
+        self._operating_until = operating_until
         self._http = http
         self._clock = clock
         self._sleep = sleep
@@ -320,6 +364,15 @@ class StoreControl:
             mode = str(self._run_mode() or '')
         except Exception:  # noqa: BLE001 · 못 읽으면 빈 값(상태는 다른 칸으로)
             mode = ''
+        try:
+            until = float(self._operating_until() or 0.0)
+        except Exception:  # noqa: BLE001 · 못 읽으면 시각 없이
+            until = 0.0
+        now = self._clock()
+        try:
+            next_cycle = float(self._next_cycle_unix() or 0.0)
+        except Exception:  # noqa: BLE001 · 못 읽으면 시각 없이
+            next_cycle = 0.0
         view = {
             **self._self_row(),
             'hold_phase': str(guard.get('phase') or 'idle'),
@@ -332,10 +385,21 @@ class StoreControl:
             'alarm_axes': alarm_axes,
             'run_mode': mode,
             'playing': run_state.is_running(str(run.get('state') or '')) if run.get('state') else False,
+            # 재생 관리자 상태 그대로 · 화면 「Playing」(running) · 「Positioning」(initializing) · H5
+            'run_state': str(run.get('state') or ''),
+            # 재개를 마치고 첫 재생 전 · WAITING · H5
+            'resume_waiting': bool(guard.get('resumed_at')),
+            # 모션 재생 진행 · 녹색 막대 · 재생 중만 · H5
+            'progress': _progress(run),
             'window_open': bool(self._window_open()),
-            'next_cycle_unix': float(self._next_cycle_unix() or 0.0),
+            # 이어지는 운영시간 끝 · 「until 9:00 PM」 · 글은 이 PC 시간대 · H5
+            'operating_until': until,
+            'operating_until_text': clock_text(until),
+            'next_cycle_unix': next_cycle,
+            # 다음 회차 시작 · 「Waiting for next cycle · starts at 3:15 PM」 · 지난 시각 · 모름은 빈 글 · H5
+            'next_cycle_text': clock_text(next_cycle) if next_cycle > now else '',
             'password_required': self.password_required(),
-            'server_time': self._clock(),
+            'server_time': now,
         }
         view['state'] = classify(view)
         return view
@@ -367,11 +431,14 @@ class StoreControl:
         self._check(token)
         pcs = self.pcs()
         rows = list(_POOL.map(self._status_of, pcs))
+        now = self._clock()
         return {
             'success': True,
             'pcs': rows,
             'password_required': self.password_required(),
-            'server_time': self._clock(),
+            'server_time': now,
+            # 화면 구석 날짜 · 이 PC 시간대 · 「2026-12-10」 · H5
+            'date_text': date_text(now),
         }
 
     def _status_of(self, pc: Mapping[str, Any]) -> Dict[str, Any]:

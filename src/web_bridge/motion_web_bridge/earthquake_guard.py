@@ -243,6 +243,7 @@ class EarthquakeGuard:
         run_mode: Callable[[], str],
         window_open: Callable[[], bool],
         record_event: Callable[[str, str, Dict[str, Any]], None],
+        playing: Callable[[], bool] = lambda: False,
         fetch: Callable[[str], Dict[str, Any]] = fetch_feed,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
@@ -257,6 +258,8 @@ class EarthquakeGuard:
         self._run_mode = run_mode
         self._window_open = window_open
         self._record = record_event
+        # 재생이 도는가(초기 위치 이동 포함) · 재개 뒤 첫 재생이 시작되면 대기 표시를 지운다 · H5
+        self._playing = playing
         self._fetch = fetch
         self._clock = clock
         self._sleep = sleep
@@ -376,6 +379,8 @@ class EarthquakeGuard:
             'events_text': ' / '.join(event_text(event) for event in list(state.get('events') or [])[-3:]),
             'note': str(state.get('note') or ''),
             'test': bool(state.get('test')),
+            # 재개를 마치고 아직 재생이 시작되지 않았다(다음 회차 대기) · 시각 · 0 = 아님 · 매장 화면 WAITING · H5
+            'resumed_at': float(state.get('resumed_at') or 0.0) if phase == PHASE_IDLE else 0.0,
             'last_ok': last_ok,
             'last_error': last_error,
             'stale': stale,
@@ -453,6 +458,18 @@ class EarthquakeGuard:
                 self._tick_holding(now)
             elif phase == PHASE_RESUMING:
                 self._tick_resuming(now)
+            elif self._state.get('resumed_at'):
+                self._tick_waiting()
+
+    def _tick_waiting(self) -> None:
+        """재개 뒤 다음 회차 대기 · 재생(초기 위치 이동 포함)이 시작되면 대기 표시를 지운다 · H5"""
+        try:
+            playing = bool(self._playing())
+        except Exception:  # noqa: BLE001 · 못 읽으면 다음 틱에
+            return
+        if playing:
+            self._state.pop('resumed_at', None)
+            self._save_state()
 
     def _poll(self, now: float) -> None:
         try:
@@ -493,6 +510,8 @@ class EarthquakeGuard:
     def _hold(self, now: float, source: str, *, cause: str, note: str = '', test: bool = False) -> None:
         """유지로 · 세운 쪽 더하기 · 처음이면 켜져 있던 서보 기억 · 재개 중 · 확인 중이었으면 다시 유지 · 긴급 정지"""
         state = self._state
+        # 다시 섰다 · 지난 재개의 대기 표시는 끝 · H5
+        state.pop('resumed_at', None)
         if state.get('phase') not in BLOCKING_PHASES:
             state.update({
                 'phase': PHASE_HOLDING,
@@ -575,7 +594,9 @@ class EarthquakeGuard:
             self._needs_check(problem)
             return
         sources = _sources(self._state)
-        self._state.update({'phase': PHASE_IDLE, 'sources': [], 'note': '', 'restore': {}, 'test': False, 'events': []})
+        # 재개 끝 · 첫 재생 전까지 매장 화면 WAITING(다음 회차 대기) · H5
+        self._state.update({'phase': PHASE_IDLE, 'sources': [], 'note': '', 'restore': {}, 'test': False, 'events': [],
+                            'resumed_at': now})
         self._save_state()
         self._record('hold_resume', '정지 해제 · 재생 재개(스케줄이 초기 위치 이동 후 재생)', {'sources': sources})
 

@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Request
 from motion_common import generation, joint_mapping, minas_absolute, motion_segment, multiturn_clear, process_alive, rpc, topics, upper_restart
 from motion_common import paths as common_paths
 from motion_common import motor_ref as motor_ref_rules
-from motion_common import stop_fence
+from motion_common import run_state, stop_fence
 from fastapi.responses import JSONResponse
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -555,6 +555,8 @@ class MotionWebBridge(Node):
                 category='system', event_type=event_type, target=event_target(event_type),
                 content=content, details=details,
             ),
+            # 재개 뒤 첫 재생이 시작되면 매장 화면 WAITING 을 지운다 · H5
+            playing=self._store_playing,
         )
         self.earthquake_guard.start()
         # 매장 화면 `/store` · STOP · RESUME · 전체 · PC 별 · humble 만(임시) · 수정 목록 H3
@@ -568,6 +570,8 @@ class MotionWebBridge(Node):
             run_mode=lambda: run_mode_gate.current_run_mode(self),
             window_open=self._schedule_own_window_open,
             next_cycle_unix=self._store_next_cycle_unix,
+            # 운영 종료 시각 · 「until 9:00 PM」 · H5
+            operating_until=self._schedule_own_window_ends_at,
             schedule_resume=lambda: self.coordination.request_control({'command': 'schedule_resume'}),
         )
         self._manual_stream_request_publisher = self.create_publisher(
@@ -997,6 +1001,11 @@ class MotionWebBridge(Node):
         """재생 상태 · 받아 둔 값(요청하지 않는다 · 화면이 2 초마다 묻는다) · 매장 화면 · H3"""
         with self._motion_run_lock:
             return dict(self._motion_run_status) if self._motion_run_status else {}
+
+    def _store_playing(self) -> bool:
+        """재생이 도는가(초기 위치 이동 포함) · 상태를 아직 못 받았으면 아님 · 매장 화면 · H5"""
+        state = str(self._store_run_status().get('state') or '')
+        return bool(state) and run_state.is_running(state)
 
     def _store_next_cycle_unix(self) -> float:
         """시간표 재생 다음 회차 시각 · 신호 재생 · 모름 = 0 · 매장 화면 · H3"""
