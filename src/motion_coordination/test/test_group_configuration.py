@@ -45,7 +45,7 @@ def test_version_one_file_is_replaced_with_only_disabled_dds_fields(tmp_path):
     assert stored['warning_timeout_sec'] == 1.5
     assert stored['peer_timeout_sec'] == 3.0
     assert stored['start_lead_sec'] == 0.5
-    assert stored['max_trigger_sync_uncertainty_ms'] == 20.0
+    assert stored['max_trigger_sync_uncertainty_ms'] == 50.0
     assert stored['trigger_sync_samples'] == 5
     assert stored['trigger_report_timeout_sec'] == 1.0
     assert 'role' not in stored
@@ -76,9 +76,29 @@ def test_old_clock_field_is_rewritten_as_relative_trigger_sync_setting(tmp_path)
 
     assert migrated is True
     assert config.start_lead_sec == 0.5
-    assert config.max_trigger_sync_uncertainty_ms == 20.0
+    assert config.max_trigger_sync_uncertainty_ms == 50.0
     assert 'max_clock_offset_ms' not in stored
-    assert stored['max_trigger_sync_uncertainty_ms'] == 20.0
+    assert stored['max_trigger_sync_uncertainty_ms'] == 50.0
+
+
+def test_old_default_tolerances_move_to_fifty_ms_and_custom_values_stay(tmp_path):
+    """수정 목록 H4 · 옛 기본값 20 ms(그 전 5 ms) → 50 ms · 손으로 넣은 다른 값은 그대로"""
+    base = 'version: 2\npc_id: pc-a\nenabled: false\n'
+    path = tmp_path / 'motion_coordination.yaml'
+    for stored, expected in ((20.0, 50.0), (5.0, 50.0), (35.0, 35.0), (50.0, 50.0), (80.0, 80.0)):
+        path.write_text(f'{base}max_trigger_sync_uncertainty_ms: {stored}\n', encoding='utf-8')
+        assert load_group_config(path).max_trigger_sync_uncertainty_ms == expected
+    path.write_text(base, encoding='utf-8')
+    assert load_group_config(path).max_trigger_sync_uncertainty_ms == 50.0
+    assert GroupConfig('pc-a', 'A', False, '', 21).max_trigger_sync_uncertainty_ms == 50.0
+
+
+def test_saved_config_writes_the_new_tolerance(tmp_path):
+    path = tmp_path / 'motion_coordination.yaml'
+    path.write_text('version: 2\npc_id: pc-a\nenabled: false\nmax_trigger_sync_uncertainty_ms: 20.0\n',
+                    encoding='utf-8')
+    save_group_config(path, load_group_config(path))
+    assert yaml.safe_load(path.read_text(encoding='utf-8'))['max_trigger_sync_uncertainty_ms'] == 50.0
 
 
 def test_invalid_timeout_order_is_rejected(tmp_path):

@@ -14,6 +14,11 @@ from . import store as common_store
 
 _IDENTIFIER = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$')
 
+#: 그룹 시작 전 DDS 시계 맞추기 불확실성 허용값(ms) · 수정 목록 H4
+DEFAULT_TRIGGER_SYNC_UNCERTAINTY_MS = 50.0
+#: 예전 기본값 · 읽을 때 새 기본값으로 옮긴다(5 = 처음 · 20 = 2026-12-09 까지)
+LEGACY_TRIGGER_SYNC_UNCERTAINTY_MS = (5.0, 20.0)
+
 
 @dataclass(frozen=True)
 class GroupConfig:
@@ -38,7 +43,9 @@ class GroupConfig:
     peer_timeout_sec: float = 3.0
     start_lead_sec: float = 0.5
     schedule_ack_margin_sec: float = 0.1
-    max_trigger_sync_uncertainty_ms: float = 20.0
+    #: DDS 시계 맞추기 불확실성 허용값 · 넘으면 그 PC 는 회차에서 빠진다 · 20 → 50 ms(사용자 2026-12-09
+    #: 「너무 타이트해」 · LA floating2 22 ms 로 한 회차 빠짐) · 수정 목록 H4
+    max_trigger_sync_uncertainty_ms: float = DEFAULT_TRIGGER_SYNC_UNCERTAINTY_MS
     trigger_sync_samples: int = 5
     prepare_timeout_sec: float = 6.0
     trigger_report_timeout_sec: float = 1.0
@@ -92,14 +99,13 @@ def load_group_config(path: Path) -> GroupConfig:
         value.get(
             'max_trigger_sync_uncertainty_ms', value.get('max_clock_offset_ms')
         ),
-        20.0,
+        DEFAULT_TRIGGER_SYNC_UNCERTAINTY_MS,
         'max_trigger_sync_uncertainty_ms',
     )
-    # 5 ms was the previous fixed default. Existing installations did not
-    # expose this value in the Web UI, so migrate that legacy default to the
-    # new group trigger tolerance while preserving explicit custom values.
-    if max_uncertainty == 5.0:
-        max_uncertainty = 20.0
+    # 옛 기본값(5 ms · 그다음 20 ms)은 새 기본값으로 옮긴다 · 화면에 칸이 없어 사람이 고른 값이 아니다 ·
+    # 다른 값(손으로 넣은 값)은 그대로 · 파일은 다음 저장 때 새 값으로 · 수정 목록 H4
+    if max_uncertainty in LEGACY_TRIGGER_SYNC_UNCERTAINTY_MS:
+        max_uncertainty = DEFAULT_TRIGGER_SYNC_UNCERTAINTY_MS
     sync_samples = _integer(value.get('trigger_sync_samples'), 5, 'trigger_sync_samples')
     if not 3 <= sync_samples <= 20:
         raise ValueError('trigger_sync_samples는 3~20이어야 합니다')
@@ -239,7 +245,7 @@ def validate_group_config(config: GroupConfig) -> None:
         raise ValueError('start_lead_sec는 schedule_ack_margin_sec보다 커야 합니다')
     _positive(
         config.max_trigger_sync_uncertainty_ms,
-        20.0,
+        DEFAULT_TRIGGER_SYNC_UNCERTAINTY_MS,
         'max_trigger_sync_uncertainty_ms',
     )
     if not 3 <= int(config.trigger_sync_samples) <= 20:
